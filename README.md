@@ -18,4 +18,4 @@ Sem `APP_SECRET`, o serviço recusa todas as mensagens (só aceita as assinadas 
 
 ## Endereço do webhook
 
-`https://bot-pizzaria-teste.<sua-conta>.workers.dev/` — campo de inscrição: `messages`.
+`https://bot-whatsapp-pizzaria.<sua-conta>.workers.dev/` — campo de inscrição: `messages`.
