@@ -1,9 +1,13 @@
-// Teste de recebimento do WhatsApp (Cloudflare Worker).
-// Responde "Recebi: ..." a cada mensagem de texto. Ainda sem IA e sem comanda.
+// Bot de pedidos do WhatsApp (Cloudflare Worker).
+// Por enquanto responde "Recebi: ..." a cada mensagem, ainda sem IA.
+// A ligação com a comanda (PC do balcão) fica em fila.js.
 // Variáveis (Configurações > Variáveis e segredos do Worker):
 //   VERIFY_TOKEN  texto que você inventa e repete na tela de webhooks da Meta
 //   APP_SECRET    "Chave secreta do app" (Configurações do app > Básico) - confere que a mensagem veio da Meta
 //   WA_TOKEN      token de acesso da Meta (o temporário serve para o teste)
+//   COMANDA_KEY   chave do bot, copiada em Ajustes no app aberto no PC do balcão
+
+export { Fila } from './fila.js';
 
 const GRAPH = 'https://graph.facebook.com/v25.0';
 
@@ -32,9 +36,25 @@ async function responder(env, numeroId, para, texto) {
   if (!r.ok) console.log('Erro ao responder', r.status, await r.text());
 }
 
+// Compara os resumos SHA-256, para o tempo de resposta não revelar a chave.
+async function chaveOk(req, chave) {
+  if (!chave) return false;
+  const resumo = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+  const [a, b] = await Promise.all([resumo(req.headers.get('authorization') || ''), resumo(`Bearer ${chave}`)]);
+  let dif = 0;
+  for (let i = 0; i < a.length; i++) dif |= a[i] ^ b[i];
+  return dif === 0;
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+
+    // 0) Chamadas do PC do balcão (e do teste). Sempre exigem a chave.
+    if (url.pathname.startsWith('/comanda/')) {
+      if (!(await chaveOk(req, env.COMANDA_KEY))) return Response.json({ erro: 'Chave errada' }, { status: 401 });
+      return env.FILA.get(env.FILA.idFromName('loja')).fetch(req);
+    }
 
     // 1) A Meta confere o endereço uma vez, ao salvar o webhook.
     if (req.method === 'GET') {

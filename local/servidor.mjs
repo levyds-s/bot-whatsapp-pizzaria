@@ -5,7 +5,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import worker from '../src/worker.js';
+import worker, { Fila } from '../src/worker.js';
+import { armazem } from './armazem.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const env = {};
@@ -16,7 +17,11 @@ if (fs.existsSync(arq)) {
     if (m) env[m[1]] = m[2];
   }
 }
-for (const k of ['VERIFY_TOKEN', 'APP_SECRET', 'WA_TOKEN']) if (!env[k]) console.log(`Falta ${k} em local/.env`);
+for (const k of ['VERIFY_TOKEN', 'APP_SECRET', 'WA_TOKEN', 'COMANDA_KEY']) if (!env[k]) console.log(`Falta ${k} em local/.env`);
+
+// A fila fica na memória: fechar esta janela apaga o que não foi entregue.
+const fila = new Fila({ storage: armazem() });
+env.FILA = { idFromName: n => n, get: () => fila };
 
 const PORTA = 8788;
 http.createServer(async (req, res) => {

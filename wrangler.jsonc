@@ -3,5 +3,8 @@
   "name": "bot-whatsapp-pizzaria",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
+  // Fila de pedidos para o PC do balcão (src/fila.js). Criada sozinha na publicação.
+  "durable_objects": { "bindings": [{ "name": "FILA", "class_name": "Fila" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Fila"] }],
   "observability": { "enabled": true }
 }
