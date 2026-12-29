@@ -51,7 +51,8 @@ export class Conversa extends DurableObject {
     const agora = Date.now(), base = { nome, numeroId, fone, origem };
     if (this.s?.vistos.includes(m.id)) return; // a Meta às vezes repete
     const lida = lerMensagem(m);
-    const recomeca = this.teste && lida?.texto?.trim().toLowerCase() === '#nova';
+    const comando = this.teste ? lida?.texto?.trim().toLowerCase() : '';
+    const falso = comando === '#pedido', recomeca = comando === '#nova' || falso;
     if (!this.s || recomeca || agora - this.s.ultima > NOVA_APOS) {
       this.#largarPedido();
       this.abortar?.abort();
@@ -62,7 +63,8 @@ export class Conversa extends DurableObject {
     s.vistos = [...s.vistos, m.id].slice(-100);
     s.ultima = agora;
     s.prazos.apagar = agora + APAGAR_APOS;
-    if (recomeca) this.#nota('Conversa nova. Pode escrever como cliente.');
+    if (falso) await this.#pedidoFalso();
+    else if (recomeca) this.#nota('Conversa nova. Pode escrever como cliente.');
     else if (lida) {
       s.c.msgs.push({ de: 'cliente', hora: agora, ...lida });
       s.ultimaMsg = m.id;
@@ -195,6 +197,12 @@ export class Conversa extends DurableObject {
     const v = Bot.validar(copia.pedido, cfg), pedido = JSON.stringify(copia.pedido);
     // Vai à comanda quando o cliente confirma, e de novo se ele mudar algo depois (até o pagamento).
     if (copia.estado !== 'conferir' || !v.completo || pedido === s.enviado) return this.#mandar(...falas);
+    this.#aComanda(falas, v.total);
+  }
+
+  /** Manda o pedido da conversa à comanda; as falas só saem quando ela responder. */
+  #aComanda(falas, total) {
+    const s = this.s, pedido = JSON.stringify(s.c.pedido);
     if (!this.env.COMANDA_KEY) {
       this.#mandar(...falas);
       s.enviado = pedido;
@@ -208,9 +216,22 @@ export class Conversa extends DurableObject {
     s.retida = falas;
     s.prazos.avisar = Date.now() + this.avisar;
     s.prazos.desistir = Date.now() + DESISTIR_APOS;
-    const audios = copia.msgs.filter(m => m.audio).map(m => m.texto.replace('[Áudio] ', '')).join(' / ');
-    const resumo = copia.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
-    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total: v.total, pedido: copia.pedido } });
+    const audios = s.c.msgs.filter(m => m.audio).map(m => m.texto.replace('[Áudio] ', '')).join(' / ');
+    const resumo = s.c.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
+    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: s.c.pedido } });
     s.prazos.fila = Date.now();
+  }
+
+  /** #pedido: testa a ligação com a loja sem usar a IA. Segue o mesmo caminho de um pedido de verdade. */
+  async #pedidoFalso() {
+    await this.#atualizarCardapio();
+    const c = this.s.c, pizza = CARDAPIO.itens.find(i => i.categoria === 'Pizzas');
+    if (!pizza) return this.#nota('O cardápio não tem nenhuma pizza para o pedido de teste.');
+    c.pedido = { ...c.pedido, tipo: 'retirada', cliente: 'TESTE DO BOT', pagamento: 'pix', obs: 'TESTE, NÃO PREPARAR', itens: [{ nome: pizza.nome, categoria: 'Pizzas', tamanho: Object.keys(pizza.precos)[0], segundoSabor: '', borda: '', qtd: 1, obs: '' }] };
+    c.resumo = 'Pedido de teste da ligação entre o bot e a comanda. Não preparar.';
+    c.estado = 'conferir';
+    const v = Bot.validar(c.pedido, {});
+    this.#nota(`Pedido de teste a caminho da comanda:\n${Bot.comanda(c.pedido, v)}`);
+    this.#aComanda([{ texto: '_[teste] A comanda recebeu. Agora toque em "Confirmar pedido" no app._' }], v.total);
   }
 }

@@ -148,6 +148,19 @@ const testes = {
     await t.pc([app(3700)]); await t.meta('sim'); await ate(() => t.disse('Total: R$ 38,00'), 'novo preço por escrito'); assert(!t.disse('pedido anotado'));
     await t.meta('sim'); assert.equal((await t.pega('/bot/pedido')).corpo.total, 3800);
   },
+  '#pedido testa a ligação com a loja sem usar a IA': [{ ANTHROPIC_API_KEY: '' }, async t => {
+    await t.meta('#pedido'); const p = await t.pega('/bot/pedido');
+    assert.equal(p.corpo.telefone, PARA); assert.equal(p.corpo.total, 2300); assert.equal(p.corpo.pedido.cliente, 'TESTE DO BOT');
+    assert(!t.disse('A comanda recebeu'));
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir' } }]); await ate(() => t.disse('A comanda recebeu'), 'recebido');
+    const q = await t.pega('/bot/pedido?id='); await t.pc([{ id: q.id, status: 200, corpo: { estado: 'confirmado' } }]);
+    await ate(() => t.disse('Pedido confirmado'), 'confirmado'); assert.equal(t.claude.length, 0);
+    await t.meta('#PEDIDO'); const o = await ate(async () => (await t.pc()).find(x => x.metodo === 'POST'), 'outro'); assert.notEqual(o.corpo.pedidoId, p.corpo.pedidoId);
+  }],
+  'fora do modo de teste, #pedido é conversa comum': [{ MODO_TESTE: 'nao' }, async t => {
+    t.respostas.push(R({ resposta: 'Oi', pedido: pedido({ itens: [] }) })); await t.meta('#pedido'); await ate(() => t.disse('Oi'), 'resposta');
+    assert(!(await t.pc()).some(x => x.metodo === 'POST'));
+  }],
   'sem a chave do Claude, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
 };

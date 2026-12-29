@@ -30,7 +30,7 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa. Os dados 
 
 Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula).
 
-Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
+Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa, `#pedido` manda um pedido falso à comanda sem usar a IA (só precisa de `COMANDA_KEY`) e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
 
 ## Testes
 
