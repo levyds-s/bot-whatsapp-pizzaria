@@ -1,0 +1,7 @@
+{
+  // Configuração do Cloudflare Worker. O nome precisa ser igual ao do Worker no painel.
+  "name": "bot-pizzaria-teste",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true }
+}
