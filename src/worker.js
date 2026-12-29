@@ -1,17 +1,35 @@
 // Entrada do bot: recebe as mensagens da Meta e a busca de tarefas da comanda.
 import { mesmoTexto, assinaturaOk } from './seguranca.js';
-import { comNove } from './whatsapp.js';
+import { comNove, baixar } from './whatsapp.js';
+import { lerCasa } from './casa.js';
 export { Conversa } from './conversa.js';
 export { Fila } from './fila.js';
 
 const lista = t => String(t ?? '').split(',').map(x => x.trim()).filter(Boolean);
 
-async function comanda(req, env) {
+async function chaveOk(req, env) {
   const chave = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
-  if (!env.COMANDA_KEY || !(await mesmoTexto(chave, env.COMANDA_KEY))) return Response.json({ erro: 'chave errada' }, { status: 401 });
+  return !!env.COMANDA_KEY && mesmoTexto(chave, env.COMANDA_KEY);
+}
+const chaveErrada = () => Response.json({ erro: 'chave errada' }, { status: 401 });
+
+/** Foto ou documento que o cliente mandou, para o atendente ver no app (ex.: comprovante do Pix). */
+async function midia(req, env, url) {
+  if (!(await chaveOk(req, env))) return chaveErrada();
+  const m = await env.CONVERSA.getByName(url.searchParams.get('conversa') || '-').midia(url.searchParams.get('id') || '');
+  if (!m) return new Response('', { status: 404 });
+  try {
+    return new Response(await baixar(env, m.id, 16 * 1024 * 1024), { headers: { 'content-type': m.tipo || 'application/octet-stream' } });
+  } catch (e) { console.error('Mídia não baixada:', e.message); return new Response('', { status: 502 }); }
+}
+
+async function comanda(req, env) {
+  if (!(await chaveOk(req, env))) return chaveErrada();
   let dados;
   try { dados = await req.json(); } catch { return Response.json({ erro: 'JSON inválido' }, { status: 400 }); }
   const respostas = Array.isArray(dados?.respostas) ? dados.respostas : [];
+  // O app novo manda "conversas"; o antigo continua recebendo só as tarefas.
+  if (dados?.conversas) return Response.json(await env.FILA.getByName('loja').trocarTudo({ respostas, desde: Number(dados.conversas.desde) || 0, comandos: Array.isArray(dados.comandos) ? dados.comandos : [], casa: lerCasa(dados.casa) }));
   return Response.json({ tarefas: await env.FILA.getByName('loja').trocar(respostas) });
 }
 
@@ -40,6 +58,7 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === '/comanda/tarefas') return req.method === 'POST' ? comanda(req, env) : new Response('', { status: 405 });
+    if (url.pathname === '/comanda/midia') return req.method === 'GET' ? midia(req, env, url) : new Response('', { status: 405 });
     if (req.method === 'GET') {
       // A Meta confere o endereço uma vez, ao salvar o webhook.
       if (url.searchParams.get('hub.mode') === 'subscribe' && env.VERIFY_TOKEN && url.searchParams.get('hub.verify_token') === env.VERIFY_TOKEN) return new Response(url.searchParams.get('hub.challenge') || '');

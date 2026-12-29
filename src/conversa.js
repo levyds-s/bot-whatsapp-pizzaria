@@ -28,12 +28,45 @@ export class Conversa extends DurableObject {
   }
 
   #nova(base) {
-    return { ...base, c: Bot.nova(), pedidoId: crypto.randomUUID(), cadastro: '', enviado: '', retida: null, paraFila: [], prazos: {}, saida: [], falhas: 0, vez: (this.s?.vez ?? 0) + 1, vistos: this.s?.vistos ?? [], respondido: 0 };
+    return { ...base, c: Bot.nova(), pedidoId: crypto.randomUUID(), cadastro: '', enviado: '', retida: null, paraFila: [], prazos: {}, saida: [], falhas: 0, vez: (this.s?.vez ?? 0) + 1, vistos: this.s?.vistos ?? [], respondido: 0, fechado: '', feitos: this.s?.feitos ?? [], n: this.s?.n ?? 0 };
   }
   async #salvar() {
+    if (!this.s) return; // encerrada pelo app
     await this.ctx.storage.put('s', this.s);
     const t = Object.values(this.s.prazos).filter(Boolean);
     if (t.length) await this.ctx.storage.setAlarm(Math.min(...t));
+  }
+  /** Grava e manda a cópia da conversa para o app. Sem ela o bot continua funcionando. */
+  async #salvarEPublicar() {
+    await this.#salvar();
+    if (!this.env.COMANDA_KEY || !this.s) return;
+    const s = this.s;
+    try {
+      await this.#atualizarCardapio();
+      if (this.s !== s) return;
+      s.n = Math.max(Date.now(), (s.n ?? 0) + 1);
+      await this.env.FILA.getByName('loja').publicar(this.#copia());
+      delete s.prazos.publicar;
+    } catch (e) { console.error('Conversa não chegou ao app:', e.message); s.prazos.publicar = Date.now() + 5000; }
+    if (this.s === s) await this.#salvar();
+  }
+  #copia() {
+    const s = this.s, c = s.c, v = Bot.validar(c.pedido, casa(this.env, s.cadastro, this.app));
+    return {
+      nome: s.nome, n: s.n, fone: s.fone, ultima: s.ultima, estado: c.estado, motivo: c.motivo, resumo: c.resumo, cadastro: s.cadastro,
+      pedidoId: s.enviado ? s.pedidoId : '', enviando: !!s.retida, digitando: !!s.prazos.responder || !!this.pensando,
+      msgs: c.msgs.map(m => ({ de: m.de, texto: m.audio && !m.texto ? '[Áudio]' : m.texto, hora: m.hora, ...(m.id && { id: m.id }), ...(m.envio && { envio: m.envio }),
+        ...(m.midia && { midia: m.midia.tipo || 'arquivo' }), ...(m.fotos && { fotos: m.fotos.map(f => `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg`) }) })),
+      pedido: c.pedido, conta: { linhas: v.linhas, bairro: v.bairro?.nome ?? '', taxa: v.taxa, maquina: v.maquina, total: v.total, troco: v.troco, falta: v.falta },
+    };
+  }
+  async #apagarTudo() {
+    const { nome, n } = this.s;
+    this.#largarPedido();
+    this.abortar?.abort();
+    this.s = null;
+    await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll();
+    if (this.env.COMANDA_KEY) await this.env.FILA.getByName('loja').publicar({ nome, n: Math.max(Date.now(), (n ?? 0) + 1), apagada: true }).catch(e => console.error('O app não soube que a conversa acabou:', e.message));
   }
   #dizer(texto) { this.s.c.msgs.push({ de: 'bot', texto, hora: Date.now() }); this.#mandar({ texto }); }
   #mandar(...m) { this.s.saida.push(...m); this.s.prazos.enviar = Date.now(); }
@@ -66,7 +99,7 @@ export class Conversa extends DurableObject {
     if (falso) await this.#pedidoFalso();
     else if (recomeca) this.#nota('Conversa nova. Pode escrever como cliente.');
     else if (lida) {
-      s.c.msgs.push({ de: 'cliente', hora: agora, ...lida });
+      s.c.msgs.push({ de: 'cliente', hora: agora, ...lida, ...(lida.midia && { id: m.id }) });
       s.ultimaMsg = m.id;
       if (s.c.estado === 'cozinha') this.#pessoa('O cliente escreveu depois do pedido confirmado.');
       else if (s.c.msgs.length > MAX_MENSAGENS && ['bot', 'conferir'].includes(s.c.estado)) this.#pessoa('Conversa longa demais.', CHAMAR);
@@ -78,8 +111,55 @@ export class Conversa extends DurableObject {
       } // com uma pessoa atendendo, o bot fica quieto
     }
     if (s.paraFila.length) s.prazos.fila = agora;
-    await this.#salvar();
+    await this.#salvarEPublicar();
   }
+
+  /** Atendente na aba "Responder" do app: responder, assumir, devolver, cadastro ou nova. */
+  async comando({ id, tipo, texto }) {
+    const s = this.s, nao = erro => ({ ok: false, erro });
+    if (!s) return tipo === 'nova' ? { ok: true } : nao('Esta conversa já foi encerrada.');
+    s.feitos ??= [];
+    if (s.feitos.includes(id)) return { ok: true }; // o app repetiu porque não recebeu a resposta
+    const c = s.c, humano = ['atendente', 'recusado', 'cozinha'].includes(c.estado);
+    texto = String(texto ?? '').trim();
+    if (tipo === 'responder') {
+      if (!texto) return nao('Escreva a resposta.');
+      if (texto.length > 4000) return nao('Resposta grande demais.');
+      if (!humano) return nao('O bot está atendendo. Toque em Assumir para responder.');
+      if (Date.now() - s.ultima > APAGAR_APOS) return nao('Passou de 24 horas da última mensagem do cliente; o WhatsApp não deixa responder.');
+      c.msgs.push({ de: 'atendente', texto, hora: Date.now(), id, envio: 'enviando' });
+      this.#mandar({ texto, ref: id });
+    } else if (tipo === 'assumir') {
+      if (!humano) {
+        s.vez++; this.abortar?.abort(); delete s.prazos.responder;
+        c.estado = 'atendente'; c.motivo = 'Um atendente assumiu a conversa.';
+      }
+    } else if (tipo === 'devolver') {
+      if (humano) {
+        c.motivo = '';
+        if (s.fechado) {
+          // O pedido anterior já foi fechado na comanda: o próximo é outro.
+          s.pedidoId = crypto.randomUUID(); s.enviado = ''; c.mostrada = '';
+          if (s.fechado === 'confirmado') c.pedido = Bot.nova().pedido;
+          s.fechado = ''; c.estado = 'bot';
+        } else if (s.enviado && s.enviado === JSON.stringify(c.pedido) && !s.recusadoPelaComanda) c.estado = 'conferir'; // ainda espera a equipe
+        else { c.estado = 'bot'; c.mostrada = ''; s.enviado = ''; }
+        s.recusadoPelaComanda = false; s.falhas = 0; s.vez++;
+        if (c.msgs.at(-1)?.de === 'cliente') s.prazos.responder = Date.now();
+      }
+    } else if (tipo === 'cadastro') s.cadastro = texto.slice(0, 300);
+    else if (tipo === 'nova') {
+      if (s.retida || (c.estado === 'conferir' && s.enviado)) return nao('Confirme ou recuse o pedido antes de começar outra conversa.');
+      await this.#apagarTudo();
+      return { ok: true };
+    } else return nao('O bot não conhece esse comando. Atualize o bot.');
+    s.feitos = [...s.feitos, id].slice(-50);
+    await this.#salvarEPublicar();
+    return { ok: true };
+  }
+
+  /** Arquivo que o cliente mandou, pelo id da mensagem. */
+  async midia(id) { return (id && this.s?.c.msgs.find(m => m.id === id)?.midia) || null; }
 
   /** Resposta da comanda a uma tarefa: cadastro do cliente, pedido enviado ou situação do pedido. */
   async daComanda({ tipo, id, status, corpo }) {
@@ -97,6 +177,8 @@ export class Conversa extends DurableObject {
         await this.env.FILA.getByName('loja').acompanhar(s.pedidoId, s.nome);
       } else {
         console.error('A comanda recusou o pedido', status);
+        s.recusadoPelaComanda = true;
+        if (corpo.estado) s.fechado = corpo.estado; // 409: a equipe já tinha fechado este pedido
         const erros = Array.isArray(corpo.erros) ? corpo.erros.join('; ') : `erro ${status}`;
         this.#pessoa(`A comanda não aceitou o pedido: ${erros}.`, CHAMAR);
       }
@@ -104,30 +186,36 @@ export class Conversa extends DurableObject {
       await this.env.FILA.getByName('loja').esquecer(s.pedidoId);
       // Uma mudança do pedido já está a caminho da comanda: a resposta dela decide.
       if (s.retida) return;
+      s.fechado = corpo.estado;
       if (s.c.estado === 'conferir' && corpo.estado === 'confirmado') { s.c.estado = 'cozinha'; this.#dizer(CONFIRMADO(s.c.pedido)); }
       else if (s.c.estado === 'conferir') this.#pessoa('A equipe recusou o pedido na comanda.', RECUSADO);
       else if (s.c.estado === 'bot') { s.vez++; this.abortar?.abort(); delete s.prazos.responder; this.#pessoa('O pedido foi fechado na comanda enquanto o cliente mudava algo.', CHAMAR); }
     }
-    await this.#salvar();
+    await this.#salvarEPublicar();
   }
 
   // ---- Trabalho demorado ----
 
   async alarm() {
     if (!this.s) return;
-    const venceu = k => { const v = this.s.prazos[k]; if (!v || v > Date.now()) return false; delete this.s.prazos[k]; return true; };
-    if (venceu('apagar')) { this.#largarPedido(); await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); this.s = null; return; }
+    const venceu = k => { const v = this.s?.prazos[k]; if (!v || v > Date.now()) return false; delete this.s.prazos[k]; return true; };
+    if (venceu('apagar')) return this.#apagarTudo();
+    venceu('publicar'); // a cópia vai no fim
     if (venceu('fila')) await this.#paraFila();
     if (venceu('enviar')) await this.#enviarTudo();
-    if (venceu('responder')) await this.#responder();
+    if (venceu('responder')) {
+      this.pensando = true; // aparece como "digitando" no app
+      try { await this.#responder(); } finally { this.pensando = false; }
+      if (!this.s) return; // encerrada pelo app enquanto o bot pensava
+    }
     if (venceu('avisar') && this.s.retida) this.#dizer(SEM_LOJA);
     if (venceu('desistir') && this.s.retida) {
-      if (await this.env.FILA.getByName('loja').cancelar(this.s.tarefa)) { this.s.retida = null; this.s.enviado = ''; this.s.c.mostrada = ''; this.s.c.estado = 'bot'; this.#dizer(SEM_PEDIDO); }
+      if (await this.env.FILA.getByName('loja').cancelar(this.s.tarefa)) { this.s.retida = null; this.s.enviado = ''; this.s.c.mostrada = ''; if (this.s.c.estado === 'conferir') this.s.c.estado = 'bot'; this.#dizer(SEM_PEDIDO); }
       else this.s.prazos.desistir = Date.now() + this.avisar; // a loja já buscou; a resposta está a caminho
     }
     if (venceu('fila')) await this.#paraFila();
     if (venceu('enviar')) await this.#enviarTudo();
-    await this.#salvar();
+    if (this.s) await this.#salvarEPublicar();
   }
 
   async #paraFila() {
@@ -145,7 +233,10 @@ export class Conversa extends DurableObject {
     while (s.saida.length) {
       const m = s.saida[0], r = await enviar(this.env, s.numeroId, s.fone, m);
       if (r === 'tentar' && (m.vezes = (m.vezes ?? 0) + 1) < 4) { s.prazos.enviar = Date.now() + 5000 * m.vezes; return; }
+      if (this.s !== s) return; // encerrada pelo app no meio do envio
       s.saida.shift();
+      const fala = m.ref && s.c.msgs.find(x => x.id === m.ref);
+      if (fala) fala.envio = r === 'ok' ? 'enviada' : 'falhou';
       await this.ctx.storage.put('s', this.s); // o que já saiu não se repete
     }
   }
@@ -153,8 +244,9 @@ export class Conversa extends DurableObject {
   /** Usa os preços do app da comanda. Sem eles, vale a cópia de src/bot/cardapio.js. */
   async #atualizarCardapio() {
     try {
-      const novo = await this.env.FILA.getByName('loja').cardapio();
+      const loja = this.env.FILA.getByName('loja'), [novo, app] = await Promise.all([loja.cardapio(), loja.casa()]);
       if (novo) globalThis.CARDAPIO = novo;
+      this.app = app;
     } catch (e) { console.error('Não deu para ler o cardápio da loja:', e.message); }
   }
 
@@ -178,7 +270,7 @@ export class Conversa extends DurableObject {
       return;
     }
 
-    const cfg = casa(this.env, s.cadastro), copia = structuredClone(s.c), antes = copia.msgs.length;
+    const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c), antes = copia.msgs.length;
     this.abortar = new AbortController();
     try {
       await Bot.responder(copia, cfg, criarPerguntar(this.env, cfg, this.abortar.signal));

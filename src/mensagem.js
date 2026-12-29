@@ -4,11 +4,13 @@ const limpo = t => String(t ?? '').replace(/\[(?=\s*(SISTEMA|Atendente|Áudio|Im
 
 export function lerMensagem(m) {
   const legenda = t => (t ? ' ' + limpo(t) : '');
+  // "midia" é só para o atendente abrir a foto ou o PDF no app; o bot não vê.
+  const midia = x => (x?.id ? { midia: { id: x.id, tipo: String(x.mime_type ?? '').split(';')[0] } } : {});
   switch (m.type) {
     case 'text': return m.text?.body?.trim() ? { texto: limpo(m.text.body) } : null;
     case 'audio': return m.audio?.id ? { audio: m.audio.id, texto: '' } : null;
-    case 'image': return { texto: '[Imagem]' + legenda(m.image?.caption) };
-    case 'document': return { texto: '[Documento]' + legenda(m.document?.caption) };
+    case 'image': return { texto: '[Imagem]' + legenda(m.image?.caption), ...midia(m.image) };
+    case 'document': return { texto: '[Documento]' + legenda(m.document?.caption), ...midia(m.document) };
     case 'video': return { texto: '[Vídeo, que você não vê]' + legenda(m.video?.caption) };
     case 'location': return { texto: '[Localização no mapa, que você não vê]' + legenda([m.location?.name, m.location?.address].filter(Boolean).join(', ')) };
     case 'button': return { texto: limpo(m.button?.text) };

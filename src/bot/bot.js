@@ -170,7 +170,7 @@ CHAME O ATENDENTE (campo "atendente" com o motivo) quando:
 Nesses casos, avise com gentileza que vai chamar uma pessoa. Não prometa prazo.
 
 INFORMAÇÕES DA CASA
-- Horário: ${cfg.horario || 'todos os dias, menos terça, das 18h às 22h'}${cfg.hora || cfg.dia ? `. Agora: ${[cfg.dia, cfg.hora].filter(Boolean).join(', ')}. ${fechado(cfg) ? 'ESTÁ FECHADO. Diga o horário de funcionamento e não anote pedido' : 'Está aberto'}` : ''}
+- Horário: ${cfg.horario || 'todos os dias, menos terça, das 18h às 22h'}${cfg.hora || cfg.dia ? `. Agora: ${[cfg.dia, cfg.hora].filter(Boolean).join(', ')}. ${cfg.horario ? 'Compare com o horário: fora dele ESTÁ FECHADO, então diga o horário de funcionamento e não anote pedido' : fechado(cfg) ? 'ESTÁ FECHADO. Diga o horário de funcionamento e não anote pedido' : 'Está aberto'}` : ''}
 - Tempo de entrega: ${cfg.tempo || 'até 60 minutos, conforme a demanda'}
 - No Pix, o preparo só começa depois que o comprovante é conferido.
 - Não atendemos ligações pelo WhatsApp.

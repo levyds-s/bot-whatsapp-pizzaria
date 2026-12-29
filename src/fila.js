@@ -3,11 +3,14 @@ import { DurableObject } from 'cloudflare:workers';
 import { lerCardapio } from './cardapio-app.js';
 
 const REENTREGA = 30_000, VALIDADE_CONSULTA = 120_000;
+const MAX_CONVERSAS = 600 * 1024;               // por busca; o computador aceita até 1 MB
+const LEMBRAR_APAGADA = 48 * 3600_000;
 const CARDAPIO_A_CADA = 10 * 60_000, CARDAPIO_DE_NOVO = 60_000; // depois de receber; se não veio
 
 export class Fila extends DurableObject {
   entregues = new Map(); // id -> quando foi entregue; se perder, entrega de novo, sem duplicar
   consultas = new Map(); // pedidoId -> última consulta de situação
+  seq = null;            // número da última mudança em uma conversa
   pedirCardapio = 0;     // quando pedir o cardápio de novo ao computador da loja
 
   /** tarefa: { id, tipo, conversa, metodo, caminho, corpo }. O mesmo id substitui a anterior. */
@@ -27,6 +30,59 @@ export class Fila extends DurableObject {
 
   /** Itens, taxas e preços do app da comanda, ou null se nunca chegaram. */
   async cardapio() { return (await this.ctx.storage.get('cardapio')) ?? null; }
+
+  /** Configurações da casa preenchidas no app, ou null se nunca chegaram. */
+  async casa() { return (await this.ctx.storage.get('casa')) ?? null; }
+
+  async #seq() { return (this.seq ??= (await this.ctx.storage.get('seq')) ?? 0); }
+
+  /** Cópia de uma conversa para a aba "Responder" do app. { nome, n, apagada } tira a conversa de lá. */
+  async publicar(v) {
+    const st = this.ctx.storage, antes = await st.get('c:' + v.nome);
+    if (antes && antes.n >= v.n) return; // chegou fora de ordem
+    await this.#seq();
+    const seq = ++this.seq;
+    await st.put({ ['c:' + v.nome]: { ...v, seq }, seq });
+  }
+
+  async #conversasDesde(desde) {
+    const ultimo = await this.#seq(), tudo = !(desde > 0 && desde <= ultimo);
+    if (!tudo && desde === ultimo) return { tudo, ate: ultimo, lista: [] };
+    const agora = Date.now(), todas = [];
+    for (const [k, v] of await this.ctx.storage.list({ prefix: 'c:' })) {
+      if (v.apagada && agora - v.n > LEMBRAR_APAGADA) { await this.ctx.storage.delete(k); continue; }
+      if (v.seq > (tudo ? 0 : desde) && !(tudo && v.apagada)) todas.push(v);
+    }
+    todas.sort((a, b) => a.seq - b.seq);
+    const lista = [];
+    let tamanho = 0;
+    for (const v of todas) {
+      tamanho += new TextEncoder().encode(JSON.stringify(v)).length;
+      if (lista.length && tamanho > MAX_CONVERSAS) return { tudo, ate: lista.at(-1).seq, lista }; // o resto vai na próxima
+      lista.push(v);
+    }
+    return { tudo, ate: ultimo, lista };
+  }
+
+  /** O que o atendente fez na aba "Responder". Repetir o mesmo id não envia duas vezes. */
+  async #comandos(lista) {
+    const feitos = [];
+    for (const c of lista.slice(0, 20)) {
+      if (typeof c?.id !== 'string' || typeof c.conversa !== 'string') continue;
+      let r;
+      try { r = await this.env.CONVERSA.getByName(c.conversa).comando(c); }
+      catch (e) { console.error('Comando do app falhou:', e.message); r = { ok: false, erro: 'O bot não conseguiu fazer isso agora. Tente de novo.' }; }
+      feitos.push({ id: c.id, ...r });
+    }
+    return feitos;
+  }
+
+  /** Troca com o app novo: tarefas, conversas, comandos do atendente e configurações da casa. */
+  async trocarTudo({ respostas, desde, comandos, casa }) {
+    if (casa && JSON.stringify(casa) !== JSON.stringify(await this.casa())) await this.ctx.storage.put('casa', casa);
+    const feitos = await this.#comandos(comandos);
+    return { tarefas: await this.trocar(respostas), feitos, conversas: await this.#conversasDesde(desde) };
+  }
 
   async #guardarCardapio(r, agora) {
     const novo = Number(r.status) === 200 ? lerCardapio(r.corpo) : null;

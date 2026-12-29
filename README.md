@@ -14,7 +14,16 @@ Recebe as mensagens do WhatsApp (API da Meta), conversa com o cliente usando o C
 
 As fotos em `public/cardapio/` têm preços impressos e **não** mudam sozinhas: troque a foto quando mudar um preço no app.
 
-Quando o bot chama uma pessoa, ele para de responder àquela conversa. Os dados da conversa são apagados 24 h depois da última mensagem.
+## Aba "Responder" do app da comanda
+
+Na mesma busca de 5 s, o app novo manda `conversas: { desde }`, `comandos` e `casa`, e recebe também `conversas: { tudo, ate, lista }` e `feitos`. App antigo não manda `conversas` e continua recebendo só as tarefas.
+
+- **Conversas:** cada mudança em `src/conversa.js` publica uma cópia na fila. O app só recebe o que mudou depois de `desde`.
+- **Comandos** `{ id, conversa, tipo, texto }`: `responder`, `assumir`, `devolver` (ao bot), `cadastro` (endereço do cliente) e `nova` (encerra a conversa). O mesmo `id` nunca é feito duas vezes.
+- **Casa:** acabou hoje, taxa do cartão, Pix, horário, tempo de entrega e outras informações, preenchidos no app. Valem mais do que o painel do Cloudflare. Dia e hora só valem no modo de teste.
+- `GET /comanda/midia?conversa=&id=`: foto ou documento que o cliente mandou, com a mesma chave.
+
+Quando o bot chama uma pessoa, ele para de responder àquela conversa até alguém tocar em "Devolver ao bot". Os dados da conversa são apagados 24 h depois da última mensagem.
 
 ## Segredos (painel do Cloudflare, tipo Secret, nunca no código)
 
@@ -28,7 +37,7 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa. Os dados 
 
 ## Ajustes
 
-Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula).
+Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
 
 Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa, `#pedido` manda um pedido falso à comanda sem usar a IA (só precisa de `COMANDA_KEY`) e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
 
