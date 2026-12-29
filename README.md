@@ -19,3 +19,12 @@ Sem `APP_SECRET`, o serviço recusa todas as mensagens (só aceita as assinadas 
 ## Endereço do webhook
 
 `https://bot-whatsapp-pizzaria.<sua-conta>.workers.dev/` — campo de inscrição: `messages`.
+
+## Teste no computador (túnel temporário)
+
+1. `copy local\.env.exemplo local\.env` e preencha os três valores.
+2. `node local/servidor.mjs` (precisa do Node 18 ou mais novo). Usa a porta 8788.
+3. Em outra janela: `cloudflared tunnel --url http://127.0.0.1:8788` e copie o endereço `https://....trycloudflare.com`.
+4. Na Meta, troque a URL de retorno do webhook por esse endereço. Para voltar ao Cloudflare, ponha de novo o endereço `.workers.dev`.
+
+Nunca aponte o túnel para a porta 8787: o servidor da comanda confia em quem chega como 127.0.0.1.
