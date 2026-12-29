@@ -5,6 +5,7 @@ import { lerMensagem } from './mensagem.js';
 import { transcrever } from './audio.js';
 import { enviar, digitando } from './whatsapp.js';
 import { casa, criarPerguntar, erroFixo } from './claude.js';
+import { criarPerguntarLocal, DESLIGADA } from './ia-local.js';
 
 const NOVA_APOS = 6 * 3600_000;     // sem mensagens por 6 h, começa outra conversa
 const APAGAR_APOS = 24 * 3600_000;  // os dados do cliente saem daqui depois de 1 dia
@@ -261,11 +262,13 @@ export class Conversa extends DurableObject {
     await this.#atualizarCardapio();
     if (velha()) return;
 
-    if (!this.env.ANTHROPIC_API_KEY) {
-      if (!this.teste) return this.#pessoa('Falta a chave da API do Claude.', CHAMAR);
+    // Com IA_KEY, quem responde é a IA local, sem custo. Sem ela, o Claude.
+    const local = !!this.env.IA_KEY;
+    if (!local && !this.env.ANTHROPIC_API_KEY) {
+      if (!this.teste) return this.#pessoa('O bot está sem IA.', CHAMAR);
       const novas = s.c.msgs.slice(s.respondido).filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
       this.#mandar({ texto: `Recebi: ${novas}` });
-      this.#nota('O bot ainda está sem a chave do Claude.');
+      this.#nota('O bot ainda está sem IA.');
       s.respondido = s.c.msgs.length;
       return;
     }
@@ -273,12 +276,12 @@ export class Conversa extends DurableObject {
     const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c), antes = copia.msgs.length;
     this.abortar = new AbortController();
     try {
-      await Bot.responder(copia, cfg, criarPerguntar(this.env, cfg, this.abortar.signal));
+      await Bot.responder(copia, cfg, local ? criarPerguntarLocal(this.env, cfg) : criarPerguntar(this.env, cfg, this.abortar.signal));
     } catch (e) {
       if (velha()) return;
-      console.error('O bot não conseguiu responder:', e.status ?? '', e.name, e.error?.error?.type ?? '');
+      console.error('O bot não conseguiu responder:', e.status ?? '', e.name, local ? e.message : e.error?.error?.type ?? '');
       if (!erroFixo(e) && ++s.falhas < 3) { s.prazos.responder = Date.now() + 4000 * s.falhas; return; }
-      return this.#pessoa(`O Claude não respondeu (${e.status ?? e.name}).`, CHAMAR);
+      return this.#pessoa(local ? (e.message.includes(DESLIGADA) ? `${DESLIGADA}.` : 'A IA local não respondeu.') : `O Claude não respondeu (${e.status ?? e.name}).`, CHAMAR);
     }
     if (velha()) return;
     s.falhas = 0;

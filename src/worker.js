@@ -4,6 +4,7 @@ import { comNove, baixar } from './whatsapp.js';
 import { lerCasa } from './casa.js';
 export { Conversa } from './conversa.js';
 export { Fila } from './fila.js';
+export { Ia } from './ia-local.js';
 
 const lista = t => String(t ?? '').split(',').map(x => x.trim()).filter(Boolean);
 
@@ -59,6 +60,12 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === '/comanda/tarefas') return req.method === 'POST' ? comanda(req, env) : new Response('', { status: 405 });
     if (url.pathname === '/comanda/midia') return req.method === 'GET' ? midia(req, env, url) : new Response('', { status: 405 });
+    // O computador da loja liga aqui para responder com a IA local.
+    if (url.pathname === '/ia') {
+      const chave = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
+      if (!env.IA_KEY || !(await mesmoTexto(chave, env.IA_KEY))) return chaveErrada();
+      return req.headers.get('upgrade') === 'websocket' ? env.IA.getByName('loja').fetch(req) : new Response('', { status: 426 });
+    }
     if (req.method === 'GET') {
       // A Meta confere o endereço uma vez, ao salvar o webhook.
       if (url.searchParams.get('hub.mode') === 'subscribe' && env.VERIFY_TOKEN && url.searchParams.get('hub.verify_token') === env.VERIFY_TOKEN) return new Response(url.searchParams.get('hub.challenge') || '');
