@@ -10,8 +10,8 @@
   "vars": {
     // "sim": sempre aberto, comando #nova e avisos de teste. Trocar para "nao" antes de atender clientes.
     "MODO_TESTE": "sim",
-    // Números (Phone number ID) que o bot atende, separados por vírgula. Hoje, só o de teste da Meta.
-    "NUMEROS": "1477288818791570",
+    // Números (Phone number ID) que o bot atende, separados por vírgula: o de teste da Meta e o chip (88) 99618-5106.
+    "NUMEROS": "1477288818791570,1576869285504860",
     "MODELO": "claude-opus-5-6"
   },
   // Fotos do cardápio, em /cardapio/cardapio-N.jpg
