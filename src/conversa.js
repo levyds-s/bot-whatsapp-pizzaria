@@ -1,0 +1,237 @@
+// Uma conversa por telefone. Guarda as mensagens, espera o cliente terminar de escrever,
+// chama o bot e envia as respostas. Tudo o que demora roda no alarme, um por vez.
+import { DurableObject } from 'cloudflare:workers';
+import { lerMensagem } from './mensagem.js';
+import { transcrever } from './audio.js';
+import { enviar, digitando } from './whatsapp.js';
+import { casa, criarPerguntar, erroFixo } from './claude.js';
+
+const NOVA_APOS = 6 * 3600_000;     // sem mensagens por 6 h, começa outra conversa
+const APAGAR_APOS = 24 * 3600_000;  // os dados do cliente saem daqui depois de 1 dia
+const DESISTIR_APOS = 60 * 60_000;
+const MAX_MENSAGENS = 120;
+const FOTO = { pizzas: 5, paes: 2, pasteis: 3, sanduiches: 6, bebidas: 4 };
+
+const CHAMAR = 'Vou chamar uma pessoa da equipe para ver isso com você, tá certo? É só um pouquinho.';
+const SEM_LOJA = 'Seu pedido está montado, mas a loja ainda não me respondeu.\n\nAssim que ela receber, eu te aviso por aqui, viu?';
+const SEM_PEDIDO = 'Desculpa, não consegui passar seu pedido para a loja, então ele *não foi feito*.\n\nSe ainda quiser, me chama de novo daqui a pouco.';
+const RECUSADO = 'A equipe não conseguiu aceitar seu pedido agora.\n\nUma pessoa vai falar com você por aqui.';
+const CONFIRMADO = p => `Pedido confirmado, já estamos preparando! 🍕\n\nA gente avisa quando ${p.tipo === 'retirada' ? 'estiver pronto' : 'sair para entrega'}.`;
+
+export class Conversa extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.teste = env.MODO_TESTE === 'sim';
+    this.juntar = Number(env.JUNTAR_MS) || 2500;  // espera o cliente terminar de mandar em pedaços
+    this.avisar = Number(env.AVISAR_MS) || 60_000; // a loja não respondeu: avisa o cliente
+    ctx.blockConcurrencyWhile(async () => { this.s = (await ctx.storage.get('s')) ?? null; });
+  }
+
+  #nova(base) {
+    return { ...base, c: Bot.nova(), pedidoId: crypto.randomUUID(), cadastro: '', enviado: '', retida: null, paraFila: [], prazos: {}, saida: [], falhas: 0, vez: (this.s?.vez ?? 0) + 1, vistos: this.s?.vistos ?? [], respondido: 0 };
+  }
+  async #salvar() {
+    await this.ctx.storage.put('s', this.s);
+    const t = Object.values(this.s.prazos).filter(Boolean);
+    if (t.length) await this.ctx.storage.setAlarm(Math.min(...t));
+  }
+  #dizer(texto) { this.s.c.msgs.push({ de: 'bot', texto, hora: Date.now() }); this.#mandar({ texto }); }
+  #mandar(...m) { this.s.saida.push(...m); this.s.prazos.enviar = Date.now(); }
+  #nota(texto) { if (this.teste) this.#mandar({ texto: `_[teste] ${texto}_` }); }
+  #pessoa(motivo, fala) {
+    this.s.c.estado = 'atendente'; this.s.c.motivo = motivo;
+    if (fala) this.#dizer(fala);
+    this.#nota(`Aqui uma pessoa assumiria a conversa. Motivo: ${motivo} Mande #nova para recomeçar.`);
+  }
+  #largarPedido() { if (this.s?.enviado) this.ctx.waitUntil(this.env.FILA.getByName('loja').esquecer(this.s.pedidoId).catch(() => {})); }
+
+  // ---- Chamadas de fora ----
+
+  async receber({ nome, numeroId, fone, origem, m }) {
+    const agora = Date.now(), base = { nome, numeroId, fone, origem };
+    if (this.s?.vistos.includes(m.id)) return; // a Meta às vezes repete
+    const lida = lerMensagem(m);
+    const comando = this.teste ? lida?.texto?.trim().toLowerCase() : '';
+    const falso = comando === '#pedido', recomeca = comando === '#nova' || falso;
+    if (!this.s || recomeca || agora - this.s.ultima > NOVA_APOS) {
+      this.#largarPedido();
+      this.abortar?.abort();
+      this.s = this.#nova(base);
+      if (this.env.COMANDA_KEY) this.s.paraFila.push({ id: 'cliente-' + this.s.pedidoId, tipo: 'cliente', metodo: 'GET', caminho: '/bot/cliente?telefone=' + fone });
+    }
+    const s = Object.assign(this.s, base);
+    s.vistos = [...s.vistos, m.id].slice(-100);
+    s.ultima = agora;
+    s.prazos.apagar = agora + APAGAR_APOS;
+    if (falso) await this.#pedidoFalso();
+    else if (recomeca) this.#nota('Conversa nova. Pode escrever como cliente.');
+    else if (lida) {
+      s.c.msgs.push({ de: 'cliente', hora: agora, ...lida });
+      s.ultimaMsg = m.id;
+      if (s.c.estado === 'cozinha') this.#pessoa('O cliente escreveu depois do pedido confirmado.');
+      else if (s.c.msgs.length > MAX_MENSAGENS && ['bot', 'conferir'].includes(s.c.estado)) this.#pessoa('Conversa longa demais.', CHAMAR);
+      else if (['bot', 'conferir'].includes(s.c.estado)) {
+        // Se o bot já estava pensando, a resposta antiga é descartada e ele lê tudo de novo.
+        s.vez++; s.falhas = 0;
+        this.abortar?.abort();
+        s.prazos.responder = agora + this.juntar;
+      } // com uma pessoa atendendo, o bot fica quieto
+    }
+    if (s.paraFila.length) s.prazos.fila = agora;
+    await this.#salvar();
+  }
+
+  /** Resposta da comanda a uma tarefa: cadastro do cliente, pedido enviado ou situação do pedido. */
+  async daComanda({ tipo, id, status, corpo }) {
+    const s = this.s;
+    if (!s) return;
+    if (tipo === 'cliente') {
+      if (id === 'cliente-' + s.pedidoId && status === 200 && corpo.endereco) s.cadastro = [corpo.endereco, corpo.referencia, corpo.bairro && `bairro ${corpo.bairro}`].filter(Boolean).join(', ');
+    } else if (id !== s.pedidoId && !id.startsWith(s.pedidoId + '.')) return; // de uma conversa anterior
+    else if (tipo === 'pedido') {
+      if (id !== s.tarefa || !s.retida) return;
+      const falas = s.retida;
+      s.retida = null; delete s.prazos.avisar; delete s.prazos.desistir;
+      if (status === 200) {
+        this.#mandar(...falas);
+        await this.env.FILA.getByName('loja').acompanhar(s.pedidoId, s.nome);
+      } else {
+        console.error('A comanda recusou o pedido', status);
+        const erros = Array.isArray(corpo.erros) ? corpo.erros.join('; ') : `erro ${status}`;
+        this.#pessoa(`A comanda não aceitou o pedido: ${erros}.`, CHAMAR);
+      }
+    } else if (tipo === 'situacao' && status === 200 && corpo.estado !== 'conferir') {
+      await this.env.FILA.getByName('loja').esquecer(s.pedidoId);
+      // Uma mudança do pedido já está a caminho da comanda: a resposta dela decide.
+      if (s.retida) return;
+      if (s.c.estado === 'conferir' && corpo.estado === 'confirmado') { s.c.estado = 'cozinha'; this.#dizer(CONFIRMADO(s.c.pedido)); }
+      else if (s.c.estado === 'conferir') this.#pessoa('A equipe recusou o pedido na comanda.', RECUSADO);
+      else if (s.c.estado === 'bot') { s.vez++; this.abortar?.abort(); delete s.prazos.responder; this.#pessoa('O pedido foi fechado na comanda enquanto o cliente mudava algo.', CHAMAR); }
+    }
+    await this.#salvar();
+  }
+
+  // ---- Trabalho demorado ----
+
+  async alarm() {
+    if (!this.s) return;
+    const venceu = k => { const v = this.s.prazos[k]; if (!v || v > Date.now()) return false; delete this.s.prazos[k]; return true; };
+    if (venceu('apagar')) { this.#largarPedido(); await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); this.s = null; return; }
+    if (venceu('fila')) await this.#paraFila();
+    if (venceu('enviar')) await this.#enviarTudo();
+    if (venceu('responder')) await this.#responder();
+    if (venceu('avisar') && this.s.retida) this.#dizer(SEM_LOJA);
+    if (venceu('desistir') && this.s.retida) {
+      if (await this.env.FILA.getByName('loja').cancelar(this.s.tarefa)) { this.s.retida = null; this.s.enviado = ''; this.s.c.mostrada = ''; this.s.c.estado = 'bot'; this.#dizer(SEM_PEDIDO); }
+      else this.s.prazos.desistir = Date.now() + this.avisar; // a loja já buscou; a resposta está a caminho
+    }
+    if (venceu('fila')) await this.#paraFila();
+    if (venceu('enviar')) await this.#enviarTudo();
+    await this.#salvar();
+  }
+
+  async #paraFila() {
+    const s = this.s;
+    try {
+      while (s.paraFila.length) {
+        await this.env.FILA.getByName('loja').enfileirar({ ...s.paraFila[0], conversa: s.nome });
+        s.paraFila.shift();
+      }
+    } catch (e) { console.error('Fila da comanda falhou:', e.message); s.prazos.fila = Date.now() + 5000; }
+  }
+
+  async #enviarTudo() {
+    const s = this.s;
+    while (s.saida.length) {
+      const m = s.saida[0], r = await enviar(this.env, s.numeroId, s.fone, m);
+      if (r === 'tentar' && (m.vezes = (m.vezes ?? 0) + 1) < 4) { s.prazos.enviar = Date.now() + 5000 * m.vezes; return; }
+      s.saida.shift();
+      await this.ctx.storage.put('s', this.s); // o que já saiu não se repete
+    }
+  }
+
+  /** Usa os preços do app da comanda. Sem eles, vale a cópia de src/bot/cardapio.js. */
+  async #atualizarCardapio() {
+    try {
+      const novo = await this.env.FILA.getByName('loja').cardapio();
+      if (novo) globalThis.CARDAPIO = novo;
+    } catch (e) { console.error('Não deu para ler o cardápio da loja:', e.message); }
+  }
+
+  async #responder() {
+    const s = this.s, vez = s.vez, velha = () => this.s !== s || s.vez !== vez;
+    if (s.ultimaMsg) await digitando(this.env, s.numeroId, s.ultimaMsg);
+    for (const m of s.c.msgs) if (m.audio && !m.texto) {
+      const t = await transcrever(this.env, m.audio);
+      m.texto = t ? `[Áudio] ${t}`.slice(0, 2000) : '[Áudio que não deu para entender]';
+    }
+    await this.#salvar();
+    await this.#atualizarCardapio();
+    if (velha()) return;
+
+    if (!this.env.ANTHROPIC_API_KEY) {
+      if (!this.teste) return this.#pessoa('Falta a chave da API do Claude.', CHAMAR);
+      const novas = s.c.msgs.slice(s.respondido).filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
+      this.#mandar({ texto: `Recebi: ${novas}` });
+      this.#nota('O bot ainda está sem a chave do Claude.');
+      s.respondido = s.c.msgs.length;
+      return;
+    }
+
+    const cfg = casa(this.env, s.cadastro), copia = structuredClone(s.c), antes = copia.msgs.length;
+    this.abortar = new AbortController();
+    try {
+      await Bot.responder(copia, cfg, criarPerguntar(this.env, cfg, this.abortar.signal));
+    } catch (e) {
+      if (velha()) return;
+      console.error('O bot não conseguiu responder:', e.status ?? '', e.name, e.error?.error?.type ?? '');
+      if (!erroFixo(e) && ++s.falhas < 3) { s.prazos.responder = Date.now() + 4000 * s.falhas; return; }
+      return this.#pessoa(`O Claude não respondeu (${e.status ?? e.name}).`, CHAMAR);
+    }
+    if (velha()) return;
+    s.falhas = 0;
+    s.c = copia;
+    const falas = copia.msgs.slice(antes).flatMap(m => m.tipo === 'cardapio' ? m.fotos.map(f => ({ imagem: `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg` })) : [{ texto: m.texto }]);
+
+    if (copia.estado === 'atendente') { this.#mandar(...falas); return this.#pessoa(copia.motivo); }
+    const v = Bot.validar(copia.pedido, cfg), pedido = JSON.stringify(copia.pedido);
+    // Vai à comanda quando o cliente confirma, e de novo se ele mudar algo depois (até o pagamento).
+    if (copia.estado !== 'conferir' || !v.completo || pedido === s.enviado) return this.#mandar(...falas);
+    this.#aComanda(falas, v.total);
+  }
+
+  /** Manda o pedido da conversa à comanda; as falas só saem quando ela responder. */
+  #aComanda(falas, total) {
+    const s = this.s, pedido = JSON.stringify(s.c.pedido);
+    if (!this.env.COMANDA_KEY) {
+      this.#mandar(...falas);
+      s.enviado = pedido;
+      if (!this.teste) return this.#pessoa('A comanda não está ligada ao bot.');
+      return this.#nota('A comanda ainda não está ligada, então o pedido parou aqui.');
+    }
+    s.enviado = pedido;
+    s.envios = (s.envios ?? 0) + 1;
+    s.tarefa = `${s.pedidoId}.${s.envios}`;
+    // O cliente só recebe "pedido anotado" depois que a loja responder.
+    s.retida = falas;
+    s.prazos.avisar = Date.now() + this.avisar;
+    s.prazos.desistir = Date.now() + DESISTIR_APOS;
+    const audios = s.c.msgs.filter(m => m.audio).map(m => m.texto.replace('[Áudio] ', '')).join(' / ');
+    const resumo = s.c.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
+    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: s.c.pedido } });
+    s.prazos.fila = Date.now();
+  }
+
+  /** #pedido: testa a ligação com a loja sem usar a IA. Segue o mesmo caminho de um pedido de verdade. */
+  async #pedidoFalso() {
+    await this.#atualizarCardapio();
+    const c = this.s.c, pizza = CARDAPIO.itens.find(i => i.categoria === 'Pizzas');
+    if (!pizza) return this.#nota('O cardápio não tem nenhuma pizza para o pedido de teste.');
+    c.pedido = { ...c.pedido, tipo: 'retirada', cliente: 'TESTE DO BOT', pagamento: 'pix', obs: 'TESTE, NÃO PREPARAR', itens: [{ nome: pizza.nome, categoria: 'Pizzas', tamanho: Object.keys(pizza.precos)[0], segundoSabor: '', borda: '', qtd: 1, obs: '' }] };
+    c.resumo = 'Pedido de teste da ligação entre o bot e a comanda. Não preparar.';
+    c.estado = 'conferir';
+    const v = Bot.validar(c.pedido, {});
+    this.#nota(`Pedido de teste a caminho da comanda:\n${Bot.comanda(c.pedido, v)}`);
+    this.#aComanda([{ texto: '_[teste] A comanda recebeu. Agora toque em "Confirmar pedido" no app._' }], v.total);
+  }
+}

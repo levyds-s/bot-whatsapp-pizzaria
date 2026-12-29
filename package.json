@@ -1,5 +1,16 @@
 {
   "name": "bot-whatsapp-pizzaria",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "test": "node test/bot.mjs && wrangler deploy --dry-run --outdir .teste && node test/worker.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "devDependencies": {
+    "miniflare": "^5.20261217.1",
+    "wrangler": "^4.177.0"
+  }
 }
