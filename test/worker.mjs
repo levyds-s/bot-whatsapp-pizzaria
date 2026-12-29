@@ -135,6 +135,19 @@ const testes = {
     await ate(() => t.disse('Um'), 'um'); await t.meta('quero pizza'); await ate(() => t.disse('Dois'), 'dois');
     assert(t.claude[1].system[1].text.includes('Rua 7, 33, bairro Centro')); assert(!t.claude[1].system[0].text.includes('Rua 7'));
   },
+  'usa o cardápio do app e mostra o pedido de novo quando o preço muda': async t => {
+    const app = (g, extra = {}) => ({ id: 'cardapio', status: 200, corpo: { ok: true, taxaCartao: 200, itens: [{ nome: 'Calabresa', categoria: 'Pizzas', desc: '', precos: { P: 2100, G: g } }, { nome: 'Açaí', categoria: 'Sobremesas', desc: '', precos: { '300ML': 1200 } }], bairros: [{ nome: 'Residencial Raquel de Queiroz', taxa: 100 }], ...extra } });
+    assert.equal((await t.pega('/bot/cardapio')).id, 'cardapio'); await t.pc([app(3500)]);
+    assert(!(await t.pc()).some(x => x.id === 'cardapio')); // só daqui a 10 minutos
+    t.respostas.push(R(), R({ clienteConfirmou: true }), R({ clienteConfirmou: true }));
+    await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 36,00'), 'preço do app');
+    const c = t.claude[0]; assert(c.system[0].text.includes('G R$ 35,00')); assert(!c.system[0].text.includes('Bolonhesa'));
+    const item = c.output_config.format.schema.properties.pedido.properties.itens.items.properties;
+    assert.deepEqual(item.categoria.enum, ['Pizzas', 'Sobremesas']); assert.deepEqual(item.tamanho.enum, ['', 'P', 'G', '300ML']);
+    await t.pc([app(9900, { bairros: [] }), { id: 'cardapio', status: 500, corpo: {} }]); // ruins: vale o anterior
+    await t.pc([app(3700)]); await t.meta('sim'); await ate(() => t.disse('Total: R$ 38,00'), 'novo preço por escrito'); assert(!t.disse('pedido anotado'));
+    await t.meta('sim'); assert.equal((await t.pega('/bot/pedido')).corpo.total, 3800);
+  },
   'sem a chave do Claude, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
 };

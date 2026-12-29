@@ -6,9 +6,13 @@ Recebe as mensagens do WhatsApp (API da Meta), conversa com o cliente usando o C
 
 1. A mensagem chega em `src/worker.js`, que confere a assinatura da Meta e só atende os números de `NUMEROS`.
 2. Cada telefone tem uma conversa (`src/conversa.js`). Ela espera 2,5 s para juntar mensagens seguidas, transcreve os áudios (`src/audio.js`, Whisper no Workers AI) e chama o bot.
-3. As regras, as contas e o cardápio ficam em `src/bot/`, copiados do ensaio. O Claude (`src/claude.js`) só entende a conversa; quem faz as contas é o código.
+3. As regras e as contas ficam em `src/bot/`, copiados do ensaio. O Claude (`src/claude.js`) só entende a conversa; quem faz as contas é o código.
 4. O cliente sempre vê o pedido por escrito antes de confirmar, mesmo quando pede por áudio.
 5. O pedido confirmado vai para uma fila (`src/fila.js`), que o computador da loja busca a cada 5 s. O cliente só recebe "pedido anotado" quando a comanda responde. Um atendente ainda confere antes da cozinha.
+
+6. O cardápio, as taxas dos bairros e a taxa do cartão vêm do app da comanda, renovados a cada 10 minutos. A cópia em `src/bot/cardapio.js` só vale até a loja se conectar pela primeira vez. Se um preço mudar no meio da conversa, o cliente vê o pedido de novo antes de confirmar.
+
+As fotos em `public/cardapio/` têm preços impressos e **não** mudam sozinhas: troque a foto quando mudar um preço no app.
 
 Quando o bot chama uma pessoa, ele para de responder àquela conversa. Os dados da conversa são apagados 24 h depois da última mensagem.
 

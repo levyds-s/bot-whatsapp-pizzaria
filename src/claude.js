@@ -7,8 +7,9 @@ const ou = (...t) => ({ anyOf: [...t, { type: 'null' }] });
 const objeto = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const escolha = (...e) => ({ type: 'string', enum: e });
 
-// O mesmo formato que as regras do bot.js pedem.
-const FORMATO = objeto({
+// O mesmo formato que as regras do bot.js pedem. Categorias e tamanhos vêm do cardápio em uso.
+const unicos = l => [...new Set(l)];
+const formato = () => objeto({
   resposta: texto,
   pedido: objeto({
     tipo: ou(escolha('entrega', 'retirada')),
@@ -17,8 +18,8 @@ const FORMATO = objeto({
     trocoPara: ou({ type: 'number' }),
     itens: { type: 'array', items: objeto({
       nome: texto,
-      categoria: escolha('Pizzas', 'Adicionais', 'Sanduíches', 'Pastéis', 'Pães e salgados', 'Bebidas'),
-      tamanho: escolha('P', 'M', 'G', ''),
+      categoria: escolha(...unicos(CARDAPIO.itens.map(i => i.categoria)).filter(c => c !== 'Bordas')),
+      tamanho: escolha(...unicos(['', ...CARDAPIO.itens.flatMap(i => Object.keys(i.precos))])),
       segundoSabor: texto, borda: texto, qtd: { type: 'integer' }, obs: texto,
     }) },
     obs: texto,
@@ -36,7 +37,7 @@ export function casa(env, cadastro, agora = new Date()) {
   const teste = env.MODO_TESTE === 'sim'; // no teste, está sempre aberto
   return {
     dia: teste ? 'sexta-feira' : p.weekday, hora: teste ? '20:00' : `${p.hour}:${p.minute}`,
-    cartao: '1,00', pix: env.CHAVE_PIX || '', falta: env.ACABOU || '', extra: EXTRA, cadastro: cadastro || '',
+    cartao: String((CARDAPIO.taxaCartao ?? 100) / 100), pix: env.CHAVE_PIX || '', falta: env.ACABOU || '', extra: EXTRA, cadastro: cadastro || '',
   };
 }
 
@@ -53,7 +54,7 @@ export function criarPerguntar(env, cfg, signal) {
       model, max_tokens: 16000,
       // Se uma recusa por engano acontecer, outro modelo responde na mesma chamada (o Haiku não tem isso).
       ...(model.includes('haiku') ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: FORMATO } },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: formato() } },
       system: [
         { type: 'text', text: fixas, cache_control: { type: 'ephemeral', ttl: '1h' } },
         { type: 'text', text: 'NESTA CONVERSA, AGORA\n' + agora },

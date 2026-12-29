@@ -148,6 +148,14 @@ export class Conversa extends DurableObject {
     }
   }
 
+  /** Usa os preços do app da comanda. Sem eles, vale a cópia de src/bot/cardapio.js. */
+  async #atualizarCardapio() {
+    try {
+      const novo = await this.env.FILA.getByName('loja').cardapio();
+      if (novo) globalThis.CARDAPIO = novo;
+    } catch (e) { console.error('Não deu para ler o cardápio da loja:', e.message); }
+  }
+
   async #responder() {
     const s = this.s, vez = s.vez, velha = () => this.s !== s || s.vez !== vez;
     if (s.ultimaMsg) await digitando(this.env, s.numeroId, s.ultimaMsg);
@@ -156,6 +164,7 @@ export class Conversa extends DurableObject {
       m.texto = t ? `[Áudio] ${t}`.slice(0, 2000) : '[Áudio que não deu para entender]';
     }
     await this.#salvar();
+    await this.#atualizarCardapio();
     if (velha()) return;
 
     if (!this.env.ANTHROPIC_API_KEY) {
