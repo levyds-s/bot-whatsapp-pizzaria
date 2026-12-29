@@ -3,5 +3,29 @@
   "name": "bot-whatsapp-pizzaria",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
-  "observability": { "enabled": true }
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // Não apaga as variáveis criadas no painel. Os segredos nunca são apagados.
+  "keep_vars": true,
+  "vars": {
+    // "sim": sempre aberto, comando #nova e avisos de teste. Trocar para "nao" antes de atender clientes.
+    "MODO_TESTE": "sim",
+    // Números (Phone number ID) que o bot atende, separados por vírgula. Hoje, só o de teste da Meta.
+    "NUMEROS": "1477288818791570",
+    "MODELO": "claude-opus-5-6"
+  },
+  // Fotos do cardápio, em /cardapio/cardapio-N.jpg
+  "assets": { "directory": "./public" },
+  // Transcrição dos áudios
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "CONVERSA", "class_name": "Conversa" },
+      { "name": "FILA", "class_name": "Fila" }
+    ]
+  },
+  "exports": {
+    "Conversa": { "type": "durable-object", "storage": "sqlite" },
+    "Fila": { "type": "durable-object", "storage": "sqlite" }
+  }
 }

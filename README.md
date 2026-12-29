@@ -1,30 +1,33 @@
 # Bot de pedidos da pizzaria (WhatsApp)
 
-Serviço que recebe as mensagens do WhatsApp (API da Meta) e responde. Roda no Cloudflare Workers, publicado a partir deste repositório.
+Recebe as mensagens do WhatsApp (API da Meta), conversa com o cliente usando o Claude, entende áudios e entrega o pedido ao aplicativo da comanda. Roda no Cloudflare Workers e é publicado sozinho a cada mudança no `main`.
 
-## Estado atual: teste de recebimento
+## Como funciona
 
-Por enquanto o bot só responde `Recebi: <mensagem>`, para conferir que a Meta entrega as mensagens. Ainda não usa IA nem fala com a comanda.
+1. A mensagem chega em `src/worker.js`, que confere a assinatura da Meta e só atende os números de `NUMEROS`.
+2. Cada telefone tem uma conversa (`src/conversa.js`). Ela espera 2,5 s para juntar mensagens seguidas, transcreve os áudios (`src/audio.js`, Whisper no Workers AI) e chama o bot.
+3. As regras, as contas e o cardápio ficam em `src/bot/`, copiados do ensaio. O Claude (`src/claude.js`) só entende a conversa; quem faz as contas é o código.
+4. O cliente sempre vê o pedido por escrito antes de confirmar, mesmo quando pede por áudio.
+5. O pedido confirmado vai para uma fila (`src/fila.js`), que o computador da loja busca a cada 5 s. O cliente só recebe "pedido anotado" quando a comanda responde. Um atendente ainda confere antes da cozinha.
 
-## Segredos (no painel do Cloudflare, nunca no código)
+Quando o bot chama uma pessoa, ele para de responder àquela conversa. Os dados da conversa são apagados 24 h depois da última mensagem.
+
+## Segredos (painel do Cloudflare, tipo Secret, nunca no código)
 
 | Nome | O que é |
 | --- | --- |
 | `VERIFY_TOKEN` | Palavra inventada, repetida na tela de webhooks da Meta |
-| `APP_SECRET` | Chave secreta do app da Meta (Configurações do app > Básico) |
-| `WA_TOKEN` | Token de acesso da Meta (o temporário serve para teste; depois, token permanente de usuário do sistema) |
+| `APP_SECRET` | Chave secreta do app da Meta. Sem ela, todas as mensagens são recusadas |
+| `WA_TOKEN` | Token de acesso da Meta |
+| `ANTHROPIC_API_KEY` | Chave da API do Claude. Sem ela, no modo de teste, o bot só responde "Recebi: ..." |
+| `COMANDA_KEY` | Chave copiada em Ajustes do app da comanda. Sem ela, o pedido não sai do bot |
 
-Sem `APP_SECRET`, o serviço recusa todas as mensagens (só aceita as assinadas pela Meta).
+## Ajustes
 
-## Endereço do webhook
+Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula).
 
-`https://bot-whatsapp-pizzaria.<sua-conta>.workers.dev/` — campo de inscrição: `messages`.
+Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
 
-## Teste no computador (túnel temporário)
+## Testes
 
-1. `copy local\.env.exemplo local\.env` e preencha os três valores.
-2. `node local/servidor.mjs` (precisa do Node 18 ou mais novo). Usa a porta 8788.
-3. Em outra janela: `cloudflared tunnel --url http://127.0.0.1:8788` e copie o endereço `https://....trycloudflare.com`.
-4. Na Meta, troque a URL de retorno do webhook por esse endereço. Para voltar ao Cloudflare, ponha de novo o endereço `.workers.dev`.
-
-Nunca aponte o túnel para a porta 8787: o servidor da comanda confia em quem chega como 127.0.0.1.
+`npm install` e `npm test`. A Meta, o Claude, a transcrição e a comanda são simulados.
