@@ -1,33 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import './bot/cardapio.js';
 import './bot/bot.js';
-
-const texto = { type: 'string' };
-const ou = (...t) => ({ anyOf: [...t, { type: 'null' }] });
-const objeto = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-const escolha = (...e) => ({ type: 'string', enum: e });
-
-// O mesmo formato que as regras do bot.js pedem. Categorias e tamanhos vêm do cardápio em uso.
-const unicos = l => [...new Set(l)];
-const formato = () => objeto({
-  resposta: texto,
-  pedido: objeto({
-    tipo: ou(escolha('entrega', 'retirada')),
-    cliente: texto, endereco: texto, referencia: texto, bairro: texto,
-    pagamento: ou(escolha('dinheiro', 'pix', 'credito', 'debito', 'cartao')),
-    trocoPara: ou({ type: 'number' }),
-    itens: { type: 'array', items: objeto({
-      nome: texto,
-      categoria: escolha(...unicos(CARDAPIO.itens.map(i => i.categoria)).filter(c => c !== 'Bordas')),
-      tamanho: escolha(...unicos(['', ...CARDAPIO.itens.flatMap(i => Object.keys(i.precos))])),
-      segundoSabor: texto, borda: texto, qtd: { type: 'integer' }, obs: texto,
-    }) },
-    obs: texto,
-  }),
-  clienteConfirmou: { type: 'boolean' },
-  atendente: ou(texto),
-  resumo: texto,
-});
+import { formato } from './formato.js';
 
 const EXTRA = 'Mensagem que começa com [Áudio] foi falada pelo cliente e transcrita por um programa, que pode errar palavras. Entenda pelo cardápio e pelo contexto. Se ficar dúvida em sabor, quantidade, tamanho ou endereço, pergunte só isso. Nunca diga que não ouve áudio. [Áudio que não deu para entender]: peça com gentileza para escrever ou gravar de novo. [Imagem] ou [Documento]: você não vê o conteúdo; se o pedido é no Pix, trate como o comprovante.';
 
