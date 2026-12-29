@@ -4,7 +4,7 @@ import '../src/bot/bot.js';
 import { formatoEstrito } from '../src/formato.js';
 
 /** tempos: lista que recebe quanto cada resposta demorou, em ms. */
-export function criarPerguntar({ url = 'http://127.0.0.1:11434', modelo = '', cfg, signal, tempos = [], temperatura = 0.2 }) {
+export function criarPerguntar({ url = 'http://127.0.0.1:11434', modelo = '', cfg, signal, tempos = [], temperatura = 0.2, exemplos = '' }) {
   // Primeiro o que é igual para todos: o modelo guarda essa parte e responde mais rápido.
   const fixas = Bot.regras({ ...cfg, dia: '', hora: '', cadastro: '', falta: '' });
   const jaTem = new Set(fixas.split('\n'));
@@ -15,7 +15,7 @@ export function criarPerguntar({ url = 'http://127.0.0.1:11434', modelo = '', cf
       method: 'POST', signal, headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         model: modelo, temperature: temperatura, max_tokens: 1500, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
-        messages: [{ role: 'system', content: `${fixas}\n\nNESTA CONVERSA, AGORA\n${agora}` }, ...turnos.slice(1)],
+        messages: [{ role: 'system', content: `${fixas}${exemplos && `\n\nEXEMPLOS DE ATENDIMENTOS CERTOS (só alguns campos; na sua resposta vai o JSON inteiro)\n${exemplos}`}\n\nNESTA CONVERSA, AGORA\n${agora}` }, ...turnos.slice(1)],
         response_format: { type: 'json_schema', json_schema: { name: 'resposta', strict: true, schema: formatoEstrito() } },
       }),
     });
