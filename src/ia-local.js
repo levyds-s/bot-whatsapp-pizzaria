@@ -1,7 +1,7 @@
 // Ponte com a IA que roda no computador da loja. É o computador que liga para cá (WebSocket),
 // então ele não abre nenhuma porta. Parado, o objeto hiberna e não gasta o plano grátis.
 import { DurableObject } from 'cloudflare:workers';
-import { montarPergunta } from './instrucoes.js';
+import { montarPergunta, lerResposta } from './instrucoes.js';
 
 const ESPERA = 90_000; // uma pergunta pode esperar outras na fila do computador
 export const DESLIGADA = 'A IA local está desligada', DEMOROU = 'A IA local demorou demais';
@@ -49,4 +49,4 @@ export class Ia extends DurableObject {
 }
 
 /** Função "perguntar" do bot.js, respondida pelo computador da loja. */
-export const criarPerguntarLocal = (env, cfg) => async turnos => JSON.parse(await env.IA.getByName('loja').perguntar(montarPergunta(cfg, turnos)));
+export const criarPerguntarLocal = (env, cfg) => async turnos => lerResposta(await env.IA.getByName('loja').perguntar(montarPergunta(cfg, turnos)));

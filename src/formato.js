@@ -38,5 +38,5 @@ export function formatoEstrito() {
     segundoSabor: ouVazio(nomes(i => i.categoria === 'Pizzas')),
     borda: ouVazio(nomes(i => i.categoria === 'Bordas')),
   });
-  return objeto({ pedido, clienteConfirmou: p.clienteConfirmou, atendente: p.atendente, resposta: p.resposta, resumo: p.resumo });
+  return objeto({ pedido, clienteConfirmou: p.clienteConfirmou, atendente: p.atendente, cardapio: escolha('', 'completo', 'pizzas', 'paes', 'pasteis', 'sanduiches', 'bebidas'), resposta: p.resposta, resumo: p.resumo });
 }

@@ -230,6 +230,11 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (fotos) c.msgs.push({ de: 'bot', tipo: 'cardapio', fotos: fotos.length ? fotos : FOTOS, texto: `(foto do cardápio: ${fotos.length ? fotos.join(', ') : 'completo'})`, hora: Date.now() });
     };
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
+    // Troco menor que o total é um engano comum do cliente: pergunta de novo em vez de chamar uma pessoa.
+    if (!r?.atendente && erros.length === 1 && erros[0].startsWith('Troco para')) {
+      c.pedido = { ...p, trocoPara: null }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
+      return dizer(`O total fica em *${brl(v.total)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
+    }
     if (r?.atendente || erros.length) {
       c.estado = 'atendente';
       c.motivo = r?.atendente ? String(r.atendente) : 'O bot não conseguiu montar o pedido: ' + erros.join('; ');

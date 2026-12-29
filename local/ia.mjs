@@ -1,5 +1,5 @@
 // Conversa com a IA local (llama.cpp ou Ollama, API compatível com a da OpenAI).
-import { montarPergunta } from '../src/instrucoes.js';
+import { montarPergunta, lerResposta } from '../src/instrucoes.js';
 
 /** Manda uma pergunta de montarPergunta ao modelo e devolve o texto (um JSON). */
 export async function chamarModelo({ fixas, agora, mensagens, formato }, { url, modelo = '', exemplos = '', signal, temperatura = 0.2 }) {
@@ -23,6 +23,6 @@ export function criarPerguntar({ cfg, tempos = [], ...ia }) {
   return async turnos => {
     const t0 = Date.now(), texto = await chamarModelo(montarPergunta(cfg, turnos), ia);
     tempos.push(Date.now() - t0);
-    return JSON.parse(texto);
+    return lerResposta(texto);
   };
 }
