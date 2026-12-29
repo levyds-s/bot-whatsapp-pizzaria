@@ -29,6 +29,7 @@ async function montar(vars = {}) {
       if (req.method === 'GET') return t.audioFalha ? new Response('', { status: 404 }) : Response.json({ url: 'https://midia.test/a', file_size: 3 });
       const m = await req.json();
       if (m.status === 'read') return Response.json({ success: true });
+      if (t.metaRecusa) return Response.json({ error: { code: 131047 } }, { status: 400 });
       if (t.metaFalha-- > 0) return Response.json({ error: { code: 1 } }, { status: 500 });
       t.saiu.push(m); return Response.json({});
     },
@@ -40,6 +41,10 @@ async function montar(vars = {}) {
     return t.mf.dispatchFetch('https://bot.test/', { method: 'POST', body: corpo, headers: { 'x-hub-signature-256': 'sha256=' + crypto.createHmac('sha256', segredo).update(corpo).digest('hex') } });
   };
   t.pc = async (respostas = [], chave = 'c') => { const r = await t.mf.dispatchFetch('https://bot.test/comanda/tarefas', { method: 'POST', body: JSON.stringify({ respostas }), headers: { authorization: 'Bearer ' + chave } }); return r.status === 200 ? (await r.json()).tarefas : r.status; };
+  // App novo: troca também conversas, comandos do atendente e configurações.
+  t.app = async (extra = {}) => { const r = await t.mf.dispatchFetch('https://bot.test/comanda/tarefas', { method: 'POST', body: JSON.stringify({ respostas: [], conversas: { desde: 0 }, ...extra }), headers: { authorization: 'Bearer c' } }); return r.json(); };
+  t.conversa = async () => (await t.app()).conversas.lista[0];
+  t.mandar = async (tipo, texto, id = 'k' + ++t.seq) => (await t.app({ comandos: [{ id, conversa: `${NUM}:${PARA}`, tipo, texto }] })).feitos[0];
   t.disse = x => t.saiu.find(m => m.text?.body.includes(x));
   t.pega = (caminho, ms) => ate(async () => (await t.pc()).find(x => x.caminho.startsWith(caminho)), 'tarefa ' + caminho, ms);
   return t;
@@ -147,6 +152,57 @@ const testes = {
     await t.pc([app(9900, { bairros: [] }), { id: 'cardapio', status: 500, corpo: {} }]); // ruins: vale o anterior
     await t.pc([app(3700)]); await t.meta('sim'); await ate(() => t.disse('Total: R$ 38,00'), 'novo preço por escrito'); assert(!t.disse('pedido anotado'));
     await t.meta('sim'); assert.equal((await t.pega('/bot/pedido')).corpo.total, 3800);
+  },
+  'app: vê a conversa, assume, responde uma vez só e devolve ao bot': async t => {
+    t.respostas.push(R({ resposta: 'Anotei!' })); await t.meta('uma calabresa G'); await ate(() => t.disse('Anotei!'), 'bot');
+    const v = await ate(async () => { const c = await t.conversa(); return c && !c.digitando && c; }, 'cópia');
+    assert.equal(v.fone, PARA); assert.equal(v.estado, 'bot'); assert.deepEqual(v.msgs.map(m => m.de), ['cliente', 'bot']);
+    assert.equal(v.conta.total, 3200); assert.equal(v.conta.linhas[0].nome, 'Pizza Calabresa (G)'); assert.equal(v.resumo, 'Quer uma calabresa G.');
+    const ate1 = (await t.app()).conversas.ate; assert.deepEqual((await t.app({ conversas: { desde: ate1 } })).conversas, { tudo: false, ate: ate1, lista: [] });
+    assert.equal((await t.mandar('responder', 'Oi')).ok, false);
+    assert.equal((await t.mandar('assumir')).ok, true);
+    assert.equal((await t.mandar('responder', 'Aqui é a Ana', 'r1')).ok, true); assert.equal((await t.mandar('responder', 'Aqui é a Ana', 'r1')).ok, true);
+    await ate(() => t.disse('Aqui é a Ana'), 'resposta'); await espera(300); assert.equal(t.saiu.filter(m => m.text?.body === 'Aqui é a Ana').length, 1);
+    await ate(async () => (await t.app({ conversas: { desde: ate1 } })).conversas.lista[0]?.msgs.at(-1).envio === 'enviada', 'marcada como enviada');
+    const n = t.claude.length; await t.meta('tá bom'); await espera(700); assert.equal(t.claude.length, n);
+    t.respostas.push(R({ resposta: 'Voltei a atender' })); await t.mandar('devolver'); await ate(() => t.disse('Voltei a atender'), 'devolvida');
+    assert(t.claude.at(-1).messages.some(m => JSON.stringify(m.content).includes('[Atendente humano] Aqui é a Ana')));
+  },
+  'app: resposta que a Meta recusa aparece como não enviada': async t => {
+    t.respostas.push(R({ atendente: 'pediu uma pessoa' })); await t.meta('quero falar com alguém');
+    await ate(async () => (await t.conversa())?.estado === 'atendente', 'atendente'); await ate(() => t.disse('Aqui uma pessoa'), 'nota');
+    t.metaRecusa = true; await t.mandar('responder', 'Oi'); await ate(async () => (await t.conversa()).msgs.at(-1).envio === 'falhou', 'falhou');
+  },
+  'app: devolver mantém a conferência; depois de recusado abre outro pedido': async t => {
+    await fechar(t); const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir' } }]); await ate(() => t.disse('pedido anotado'), 'anotado');
+    const v = await t.conversa(); assert.equal(v.pedidoId, p.corpo.pedidoId); assert.equal(v.estado, 'conferir');
+    assert.equal((await t.mandar('nova')).ok, false);
+    await t.mandar('assumir'); await t.mandar('devolver'); assert.equal((await t.conversa()).estado, 'conferir');
+    const q = await t.pega('/bot/pedido?id='); await t.pc([{ id: q.id, status: 200, corpo: { estado: 'recusado' } }]);
+    await ate(async () => (await t.conversa()).estado === 'atendente', 'recusado');
+    await t.mandar('devolver'); assert.equal((await t.conversa()).estado, 'bot');
+    t.respostas.push(R(), R({ clienteConfirmou: true })); const antes = t.saiu.length;
+    await t.meta('então uma calabresa G'); await ate(() => t.saiu.slice(antes).find(m => m.text?.body.includes('Total: R$ 32,00')), 'comanda de novo'); await t.meta('sim');
+    const novo = await ate(async () => (await t.pc()).find(x => x.metodo === 'POST'), 'novo pedido'); assert.notEqual(novo.corpo.pedidoId, p.corpo.pedidoId);
+  },
+  'app: configurações da casa valem na próxima mensagem': async t => {
+    const casa = { falta: 'coxinha', taxaCartao: 250, pix: 'loja@pix', horario: 'todo dia das 17h às 23h', tempo: 'até 40 minutos', extra: 'Hoje tem música ao vivo.', dia: 'terça-feira', hora: '17:30' };
+    await t.app({ casa }); t.respostas.push(R({ pedido: pedido({ pagamento: 'cartao' }) }));
+    await t.meta('oi'); await t.mandar('cadastro', 'Rua 5, 10'); await ate(() => t.disse('Total: R$ 34,50'), 'taxa do app');
+    const regras = t.claude[0].system.map(s => s.text).join('\n');
+    for (const x of ['Acabou hoje: coxinha', 'todo dia das 17h às 23h', 'até 40 minutos', 'música ao vivo', 'terça-feira, 17:30. Compare com o horário', 'Rua 5, 10']) assert(regras.includes(x), x);
+    t.respostas.push(R(), R({ clienteConfirmou: true }), R({ clienteConfirmou: true })); await t.meta('no pix'); await espera(900); await t.meta('sim');
+    const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => t.disse('Chave Pix: *loja@pix*'), 'pix');
+  },
+  'app: comprovante abre com a chave, e encerrar tira a conversa': async t => {
+    t.respostas.push(R({ resposta: 'Vi!' })); await t.meta({ type: 'image', image: { id: 'foto1', mime_type: 'image/jpeg' } }, { id: 'wamid.1=' });
+    await ate(() => t.disse('Vi!'), 'resposta'); const v = await t.conversa(); assert.equal(v.msgs[0].midia, 'image/jpeg'); assert(!JSON.stringify(v).includes('foto1'));
+    const url = `https://bot.test/comanda/midia?conversa=${encodeURIComponent(v.nome)}&id=${encodeURIComponent(v.msgs[0].id)}`;
+    assert.equal((await t.mf.dispatchFetch(url)).status, 401);
+    const r = await t.mf.dispatchFetch(url, { headers: { authorization: 'Bearer c' } }); assert.equal(r.headers.get('content-type'), 'image/jpeg'); assert.equal(await r.text(), 'ogg');
+    assert.equal((await t.mf.dispatchFetch(url + 'x', { headers: { authorization: 'Bearer c' } })).status, 404);
+    const { ate: n } = (await t.app()).conversas; assert.equal((await t.mandar('nova')).ok, true);
+    assert.equal((await t.app({ conversas: { desde: n } })).conversas.lista[0].apagada, true); assert.deepEqual((await t.app()).conversas.lista, []);
   },
   '#pedido testa a ligação com a loja sem usar a IA': [{ ANTHROPIC_API_KEY: '' }, async t => {
     await t.meta('#pedido'); const p = await t.pega('/bot/pedido');

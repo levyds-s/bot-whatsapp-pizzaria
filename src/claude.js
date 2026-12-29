@@ -32,12 +32,14 @@ const formato = () => objeto({
 const EXTRA = 'Mensagem que começa com [Áudio] foi falada pelo cliente e transcrita por um programa, que pode errar palavras. Entenda pelo cardápio e pelo contexto. Se ficar dúvida em sabor, quantidade, tamanho ou endereço, pergunte só isso. Nunca diga que não ouve áudio. [Áudio que não deu para entender]: peça com gentileza para escrever ou gravar de novo. [Imagem] ou [Documento]: você não vê o conteúdo; se o pedido é no Pix, trate como o comprovante.';
 
 /** Informações da casa para as regras do bot. */
-export function casa(env, cadastro, agora = new Date()) {
+export function casa(env, cadastro, app = null, agora = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Fortaleza', weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(agora).map(x => [x.type, x.value]));
   const teste = env.MODO_TESTE === 'sim'; // no teste, está sempre aberto
   return {
-    dia: teste ? 'sexta-feira' : p.weekday, hora: teste ? '20:00' : `${p.hour}:${p.minute}`,
-    cartao: String((CARDAPIO.taxaCartao ?? 100) / 100), pix: env.CHAVE_PIX || '', falta: env.ACABOU || '', extra: EXTRA, cadastro: cadastro || '',
+    dia: teste ? app?.dia || 'sexta-feira' : p.weekday, hora: teste ? app?.hora || '20:00' : `${p.hour}:${p.minute}`,
+    // O que está no app vale mais do que o painel do Cloudflare.
+    cartao: String((app?.taxaCartao ?? CARDAPIO.taxaCartao ?? 100) / 100), pix: app?.pix || env.CHAVE_PIX || '', falta: app ? app.falta : env.ACABOU || '',
+    horario: app?.horario || '', tempo: app?.tempo || '', extra: EXTRA + (app?.extra ? `\n- ${app.extra}` : ''), cadastro: cadastro || '',
   };
 }
 
