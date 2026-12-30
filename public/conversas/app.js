@@ -18,12 +18,14 @@ function telefone(n) { const d = n.startsWith('55') && n.length >= 12 ? n.slice(
 const nome = c => c.pedido?.cliente?.trim() || telefone(c.fone);
 const ultima = c => c.msgs.at(-1)?.hora ?? c.ultima;
 const espera = c => ['atendente', 'recusado'].includes(c.estado) && c.msgs.at(-1)?.de !== 'atendente';
+/** [frase curta, cor] */
 function situacao(c) {
-  if (c.estado === 'conferir') return c.enviando ? 'Enviando o pedido para a comanda' : 'Pedido esperando conferência';
-  if (c.estado === 'cozinha') return 'Pedido confirmado, na cozinha';
-  if (c.estado === 'atendente' || c.estado === 'recusado') return espera(c) ? 'Uma pessoa precisa responder' : 'Uma pessoa está atendendo';
-  return c.digitando ? 'O bot está escrevendo' : 'O bot está atendendo';
+  if (c.estado === 'conferir') return c.enviando ? ['Indo para a comanda', 'amarelo'] : ['Pedido a conferir', 'amarelo'];
+  if (c.estado === 'cozinha') return ['Na cozinha', 'verde'];
+  if (c.estado === 'atendente' || c.estado === 'recusado') return espera(c) ? ['Precisa de pessoa', 'vermelho'] : ['Pessoa atendendo', 'verde'];
+  return [c.digitando ? 'Bot escrevendo' : 'Bot atendendo', 'verde'];
 }
+const ehPix = t => /^000201\S{60,}$/.test(t.trim());
 /** *negrito* e _itálico_, como no WhatsApp. */
 function formatar(texto) {
   return texto.split(/(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))/).map(p => /^\*[^*]+\*$/.test(p) ? el('b', '', p.slice(1, -1)) : /^_[^_]+_$/.test(p) ? el('i', '', p.slice(1, -1)) : p);
@@ -65,7 +67,7 @@ async function buscar() {
 function pedirSenha(erro) {
   clearTimeout(relogio);
   conversas.clear(); desde = 0; chegou = 0; dentro = false; mostrada = '';
-  $('#lista').replaceChildren(); $('#msgs').replaceChildren(); $('#pedido div').replaceChildren();
+  $('#lista').replaceChildren(); $('#msgs').replaceChildren(); $('#pedido').replaceChildren(); $('#titulo').textContent = $('#fone').textContent = $('#motivo').textContent = '';
   $('#app').hidden = true; $('#entrar').hidden = false;
   $('#erro').textContent = erro;
 }
@@ -78,33 +80,45 @@ function desenharLista() {
   const texto = c => simples([nome(c), c.cadastro, c.pedido?.endereco, ...c.msgs.map(m => m.texto)].join('\n'));
   const achadas = [...conversas.values()].filter(c => !q || texto(c).includes(q) || (numeros.length > 3 && c.fone.includes(numeros))).sort((a, b) => ultima(b) - ultima(a));
   $('#lista').replaceChildren(...achadas.map(c => {
-    const m = c.msgs.at(-1), hoje = new Date(ultima(c)).toDateString() === new Date().toDateString();
+    const m = c.msgs.at(-1), hoje = new Date(ultima(c)).toDateString() === new Date().toDateString(), [frase, cor] = situacao(c);
+    const trecho = !m ? '' : m.fotos ? 'cardápio em fotos' : ehPix(m.texto) ? 'código Pix' : m.texto.replace(/\s+/g, ' ');
     const b = el('button', ultima(c) > (lidas[c.nome] ?? 0) && c.nome !== aberta ? 'nova' : '',
-      el('span', 'topo', el('span', 'nome', nome(c)), el('span', 'hora', (hoje ? '' : 'ontem ') + hora(ultima(c)))),
-      el('span', 'trecho', m ? `${QUEM[m.de] ?? m.de}: ${m.texto.replace(/\s+/g, ' ') || 'cardápio'}` : ''),
-      el('span', 'situacao' + (espera(c) ? ' pessoa' : ''), situacao(c)));
+      el('span', 'sinal ' + cor, '❯'), el('span', 'nome', nome(c)), el('span', 'hora', (hoje ? '' : 'ontem ') + hora(ultima(c))),
+      el('span', 'trecho', m && m.de !== 'cliente' ? `${m.de}: ${trecho}` : trecho),
+      // Bot atendendo é o normal: só aparece escrito o que é diferente disso.
+      c.estado === 'bot' ? null : el('span', 'situacao ' + cor, frase));
     b.type = 'button'; b.dataset.nome = c.nome;
     if (c.nome === aberta) b.setAttribute('aria-current', 'true');
     return el('li', '', b);
   }));
+  const todas = [...conversas.values()], pessoas = todas.filter(espera).length, conferir = todas.filter(c => c.estado === 'conferir').length;
+  const total = pessoas || conferir ? `${todas.length}` : `${todas.length} ${todas.length === 1 ? 'conversa' : 'conversas'}`;
+  $('#contagem').replaceChildren(...[[total, 'neutro'], conferir && [`${conferir} a conferir`, 'amarelo'], pessoas && [`${pessoas} sem resposta`, 'vermelho']].filter(Boolean).map(([t, cor]) => el('span', cor, t)));
   $('#vazia').hidden = achadas.length > 0;
   $('#vazia').textContent = q ? 'Nenhuma conversa com isso.' : 'Nenhuma conversa nas últimas 24 horas. Quando um cliente escrever, ela aparece aqui.';
 }
 
 function mensagem(c, m) {
-  const fala = m.texto ? el('div', 'fala', ...formatar(m.texto)) : null;
-  const e = el('div', 'msg ' + (QUEM[m.de] ?? ''), el('div', 'quem', el('b', '', QUEM[m.de] ?? m.de), hora(m.hora), m.envio === 'falhou' ? 'não foi enviada' : m.envio === 'enviando' ? 'enviando' : null), fala);
+  const pix = ehPix(m.texto), e = el('div', 'corpo');
+  const quem = el('span', 'quem', m.envio === 'falhou' ? 'não foi enviada ' : m.envio === 'enviando' ? 'enviando ' : null, hora(m.hora));
+  quem.title = QUEM[m.de] ?? m.de;
+  e.append(quem);
+  if (pix) e.append(el('div', 'rotulo', 'Código Pix'));
+  if (m.fotos) e.append(el('div', 'rotulo', 'Cardápio em fotos'));
+  if (m.texto) e.append(el('div', 'fala', ...formatar(m.texto)));
   if (m.fotos) e.append(el('div', 'fotos', ...m.fotos.map(f => { const i = el('img'); i.src = new URL(f).pathname; i.alt = 'Foto do cardápio'; i.loading = 'lazy'; return i; })));
   if (m.midia && m.id) {
     const url = `/conversas/api/arquivo?conversa=${encodeURIComponent(c.nome)}&id=${encodeURIComponent(m.id)}`;
     if (/^image\/(jpeg|png|webp|gif)$/.test(m.midia)) {
       const i = el('img', 'foto'); i.alt = 'Foto que o cliente mandou'; i.src = url;
-      i.onerror = () => i.replaceWith(el('div', 'quem', 'A foto não abriu.'));
+      i.onerror = () => i.replaceWith(el('div', 'rotulo', 'A foto não abriu.'));
       i.onload = () => { if (noFim) descer(); };
       e.append(i);
     } else e.append(botaoArquivo(url, m.midia));
   }
-  return e;
+  const caixa = el('div', `msg ${QUEM[m.de] ?? ''}${pix ? ' codigo' : ''}`, e);
+  caixa.setAttribute('role', 'group'); caixa.setAttribute('aria-label', QUEM[m.de] ?? m.de);
+  return caixa;
 }
 
 /** PDF e outros: baixa e abre a folha de compartilhar do celular, que mostra o arquivo sem sair do app. */
@@ -133,17 +147,22 @@ const msgs = $('#msgs');
 const descer = () => { msgs.scrollTop = msgs.scrollHeight; };
 msgs.addEventListener('scroll', () => { noFim = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80; }, { passive: true });
 
+let verPedido = false;
 function desenharPedido(c) {
-  const p = c.pedido ?? {}, v = c.conta ?? {}, linha = (a, b) => el('p', 'item', el('span', '', a), el('span', '', b));
-  $('#pedido').hidden = !v.linhas?.length;
-  if (!v.linhas?.length) return;
-  $('#pedido summary').textContent = `Pedido: ${brl(v.total)}`;
+  const p = c.pedido ?? {}, v = c.conta ?? {}, tem = !!v.linhas?.length, [frase, cor] = situacao(c), b = $('#estado');
+  const linha = (nome, valor, classe = '') => { const e = el('p', 'item ' + classe, el('span', '', nome), el('i')); e.dataset.valor = brl(valor); return e; };
+  b.replaceChildren(el('span', cor, frase), ...(tem ? [el('span', 'neutro', `Pedido ${brl(v.total)}`), el('i', '', '❯')] : []));
+  b.disabled = !tem; b.setAttribute('aria-expanded', String(tem && verPedido));
+  $('#motivo').hidden = !(c.estado === 'atendente' && c.motivo); $('#motivo').textContent = c.motivo ?? '';
+  $('#pedido').hidden = !tem || !verPedido;
+  if (!tem) return;
   const pago = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão', credito: 'Cartão de crédito', debito: 'Cartão de débito' }[p.pagamento];
-  $('#pedido div').replaceChildren(
-    ...v.linhas.map(l => linha(`${l.qtd}x ${l.nome}${l.obs ? ` (${l.obs})` : ''}`, brl(l.total))),
-    ...(v.taxa ? [linha('Entrega', brl(v.taxa))] : []), ...(v.maquina ? [linha('Taxa do cartão', brl(v.maquina))] : []),
-    el('p', '', [p.tipo === 'retirada' ? 'Retirada na pizzaria' : p.tipo === 'entrega' ? ['Entrega', p.endereco, v.bairro, p.referencia].filter(Boolean).join(', ') : '', pago && `Pagamento: ${pago}${v.troco ? `, troco de ${brl(v.troco)}` : ''}`, p.obs && `Obs.: ${p.obs}`].filter(Boolean).join('\n')));
+  $('#pedido').replaceChildren(
+    ...v.linhas.map(l => linha(`${l.qtd}x ${l.nome}${l.obs ? ` (${l.obs})` : ''}`, l.total)),
+    ...(v.taxa ? [linha('Entrega', v.taxa)] : []), ...(v.maquina ? [linha('Taxa do cartão', v.maquina)] : []), linha('Total', v.total, 'total'),
+    el('p', 'entrega', [p.tipo === 'retirada' ? 'Retirada na pizzaria' : p.tipo === 'entrega' ? [p.endereco, v.bairro, p.referencia].filter(Boolean).join(', ') : '', pago && `${pago}${v.troco ? `, troco de ${brl(v.troco)}` : ''}`, p.obs && `Obs.: ${p.obs}`].filter(Boolean).join('\n')));
 }
+$('#estado').addEventListener('click', () => { verPedido = !verPedido; const c = conversas.get(aberta), fim = noFim; if (c) desenharPedido(c); if (fim) descer(); });
 
 let marca = '';
 function desenharConversa() {
@@ -161,12 +180,11 @@ function desenharConversa() {
   marca = agora;
   const f = telefone(c.fone);
   $('#titulo').textContent = nome(c); $('#fone').textContent = nome(c) === f ? '' : f;
-  $('#estado').textContent = situacao(c) + (c.estado === 'atendente' && c.motivo ? `: ${c.motivo}` : '');
-  $('#estado').className = espera(c) ? 'pessoa' : '';
+  if (mostrada !== c.nome) verPedido = false;
   desenharPedido(c);
   // Só troca o que mudou, para as fotos não piscarem.
   const outra = mostrada !== c.nome, novas = [];
-  if (outra) { msgs.replaceChildren(); $('#pedido').open = false; noFim = true; mostrada = c.nome; }
+  if (outra) { msgs.replaceChildren(); noFim = true; mostrada = c.nome; }
   let ontem = '';
   for (const m of c.msgs) {
     if (dia(m.hora) !== ontem) novas.push([ontem = dia(m.hora), () => el('p', 'dia', dia(m.hora))]);

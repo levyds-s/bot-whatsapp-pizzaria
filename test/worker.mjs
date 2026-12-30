@@ -328,6 +328,7 @@ const testes = {
   }],
   'app Conversas: sem senha forte criada, não mostra nada': [{ CONVERSAS_SENHA: 'curta' }, async t => {
     for (const rota of ['lista', 'entrar']) assert.equal((await t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, rota === 'entrar' ? { method: 'POST', body: '{"senha":"curta"}' } : {})).status, 503);
+    assert((await (await t.mf.dispatchFetch('https://bot.test/conversas/api/lista')).json()).erro.includes('curta demais'));
   }],
   'sem IA nenhuma, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
