@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Conversas</title>
-<meta name="theme-color" content="#8e1b14">
+<meta name="theme-color" content="#1f1119">
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Conversas">
@@ -16,11 +16,12 @@
 </head>
 <body>
 <form id="entrar" hidden>
+  <img src="fatia.svg" alt="" width="112" height="112">
   <h1>Conversas</h1>
   <p>O que o bot e os clientes escreveram no WhatsApp da pizzaria.</p>
   <input type="text" name="usuario" value="conversas" autocomplete="username" hidden>
   <label for="senha">Senha</label>
-  <input id="senha" type="password" autocomplete="current-password" required>
+  <div class="campo"><input id="senha" type="password" autocomplete="current-password" required></div>
   <p id="erro" role="alert"></p>
   <button>Entrar</button>
 </form>
@@ -31,22 +32,26 @@
       <h1>Conversas</h1>
       <button id="sair" type="button">Sair</button>
     </header>
-    <div id="busca-caixa"><input id="busca" type="search" placeholder="Nome, telefone ou mensagem" aria-label="Buscar nas conversas" autocomplete="off"></div>
+    <p id="contagem" class="barra"></p>
+    <div class="campo"><input id="busca" type="search" placeholder="buscar nome ou mensagem" aria-label="Buscar por nome, telefone ou mensagem" autocomplete="off" autocapitalize="none"></div>
     <p class="aviso" role="status" hidden></p>
     <ul id="lista"></ul>
     <p id="vazia" hidden></p>
   </section>
   <main id="painel-conversa" aria-label="Conversa">
-    <p id="escolha">Escolha uma conversa para ler.</p>
+    <div id="escolha"><img src="fatia.svg" alt="" width="84" height="84"><p>Escolha uma conversa para ler.</p></div>
     <div id="conversa" hidden>
       <header>
         <button id="voltar" type="button" aria-label="Voltar para a lista"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div><h2 id="titulo"></h2><p id="fone"></p></div>
       </header>
       <p class="aviso" role="status" hidden></p>
-      <p id="estado"></p>
-      <details id="pedido"><summary></summary><div></div></details>
       <div id="msgs" tabindex="0" aria-label="Mensagens"></div>
+      <div id="rodape">
+        <div id="pedido" hidden></div>
+        <p id="motivo" hidden></p>
+        <button id="estado" class="barra" type="button" aria-controls="pedido"></button>
+      </div>
     </div>
   </main>
 </div>

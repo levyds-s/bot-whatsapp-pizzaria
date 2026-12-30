@@ -46,7 +46,8 @@ async function arquivo(env, url) {
 
 export async function painel(req, env, url) {
   const rota = `${req.method} ${url.pathname.replace('/conversas/api/', '')}`;
-  if ((env.CONVERSAS_SENHA ?? '').length < MINIMO) return json({ erro: `Falta criar a senha do app: no Cloudflare, o segredo CONVERSAS_SENHA, com ${MINIMO} letras ou mais.` }, 503);
+  const senha = env.CONVERSAS_SENHA ?? '';
+  if (senha.length < MINIMO) return json({ erro: `${senha ? 'A senha criada no Cloudflare é curta demais. Troque o segredo CONVERSAS_SENHA por uma' : 'Falta criar a senha: no Cloudflare, o segredo CONVERSAS_SENHA,'} com ${MINIMO} letras ou mais.` }, 503);
   if (rota === 'POST entrar') return entrar(req, env);
   if (rota === 'POST sair') return json({ ok: true }, 200, guardar('', 0));
   const ate = await entrou(req, env);
