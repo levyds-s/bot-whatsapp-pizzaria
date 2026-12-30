@@ -157,6 +157,9 @@ await t('obrigado não fecha; aceita cartão não troca o pagamento; mudança fe
   const d=await abre();await diz(d,'vou buscar aí, meu nome é Ana',{resposta:'Tudo bem, Ana! O pagamento continua no Pix?',pedido:P({tipo:'retirada',endereco:'',bairro:'',itens:b})});assert.equal(d.estado,'conferir');
   const pix=await abre('Anotei! O sistema vai te mandar o valor e a chave Pix agora. Aí é só mandar o comprovante depois que eu te aviso.');assert(/^Anotei!\n\n\*Seu pedido/.test(pix.msgs.at(-1).texto)&&pix.msgs.at(-1).texto.endsWith('Tudo certo?'));
   const g=await abre();await diz(g,'vou buscar aí, meu nome é Ana',{resposta:'Ah, vai buscar sim? Anotei seu nome aqui, Ana.',pedido:P({tipo:'retirada',endereco:'',bairro:'',itens:b})});assert.equal(g.estado,'conferir');
+  for(const q of ['Ah, vai buscar aí? Tá certo, Ana!','Certo, Ana! Pode ser assim?']){const k=await abre();await diz(k,'vou buscar aí, meu nome é Ana',{resposta:q,pedido:P({tipo:'retirada',endereco:'',bairro:'',itens:b})});assert.equal(k.estado,'conferir',q)}
+  const n2=await abre('Anotei! [[COMANDA]] O sistema vai te mandar o valor e a chave Pix agora, aí é só mandar o comprovante. Tudo certo?');assert(!n2.msgs.at(-1).texto.includes('sistema'));
+  const ft=conv('tem pastel de calabresa?');await responder(ft,{},fila(R({resposta:'Tem o Residencial! [[CARDAPIO:pizzas]]',pedido:P({itens:[]})})));assert.deepEqual(ft.msgs.find(m=>m.fotos)?.fotos,['pasteis']);
   const h=await abre('🍕\n\n[[COMANDA]]\n\nO preparo só começa depois que o comprovante chegar, tá certo?\n\nTudo certo?');assert(h.msgs.at(-1).texto.startsWith('*Seu pedido*')&&h.msgs.at(-1).texto.endsWith('comprovante chegar.\n\nTudo certo?'),h.msgs.at(-1).texto);
   assert.equal(await diz(h,'obrigado',{resposta:'De nada! Já estou passando o pedido para a cozinha. 🍕 Podemos seguir com o pedido?'}),'De nada!\n\nPosso confirmar o pedido?')});
 {
