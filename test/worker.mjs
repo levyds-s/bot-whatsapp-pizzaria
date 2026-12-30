@@ -305,7 +305,7 @@ const testes = {
     await ate(() => t.disse('Pedido confirmado'), 'confirmado');
     ws.close(); await espera(100); await t.meta('oi'); await ate(async () => (await t.app()).conversas.lista.length, 'segue sem a ligação');
   },
-  'app Conversas: só abre com a senha, lê tudo e não altera nada': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+  'app Conversas: só abre com a senha, e lê tudo': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
     const api = (rota, { cookie = '', corpo, ip = '1.1.1.1' } = {}) => t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, { method: corpo ? 'POST' : 'GET', ...(corpo && { body: JSON.stringify(corpo) }), headers: { cookie, 'cf-connecting-ip': ip } });
     t.respostas.push(R({ resposta: 'Vi!', pedido: pedido({ itens: [] }) }));
     await t.meta({ type: 'image', image: { id: 'foto1', mime_type: 'image/svg+xml' } }); await ate(() => t.disse('Vi!'), 'resposta');
@@ -325,6 +325,22 @@ const testes = {
     for (let i = 0; i < 10; i++) assert.equal((await api('entrar', { corpo: { senha: 'x' }, ip: '2.2.2.2' })).status, 401);
     assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '2.2.2.2' })).status, 429);
     assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '3.3.3.3' })).status, 200);
+  }],
+  'app Conversas: assumir, responder uma vez só e devolver ao bot': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    t.respostas.push(R({ resposta: 'Oi!', pedido: pedido({ itens: [] }) }));
+    await t.meta('quero pedir'); await ate(() => t.disse('Oi!'), 'bot');
+    const url = 'https://bot.test/conversas/api/', conversa = `${NUM}:${PARA}`;
+    const cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const manda = async (c, h = {}) => { const r = await t.mf.dispatchFetch(url + 'comando', { method: 'POST', body: JSON.stringify({ conversa, ...c }), headers: { cookie, origin: 'https://bot.test', ...h } }); return [r.status, (await r.json()).erro]; };
+    assert.equal((await manda({ id: 'comando-0', tipo: 'assumir' }, { cookie: '' }))[0], 401);
+    assert.equal((await manda({ id: 'comando-0', tipo: 'assumir' }, { origin: 'https://outro.test' }))[0], 403);
+    assert.equal((await manda({ id: 'comando-0', tipo: 'nova' }))[0], 400);
+    const cedo = await manda({ id: 'comando-1', tipo: 'responder', texto: 'cedo' }); assert.equal(cedo[0], 409); assert(cedo[1].includes('Assumir'));
+    assert.equal((await manda({ id: 'comando-2', tipo: 'assumir' }))[0], 200);
+    for (let i = 0; i < 2; i++) assert.equal((await manda({ id: 'comando-3', tipo: 'responder', texto: 'Aqui é o Levy' }))[0], 200);
+    await ate(() => t.disse('Aqui é o Levy'), 'resposta'); await espera(400);
+    assert.equal(t.saiu.filter(m => m.text?.body === 'Aqui é o Levy').length, 1); assert(!t.disse('cedo'));
+    assert.equal((await manda({ id: 'comando-4', tipo: 'devolver' }))[0], 200); assert.equal((await t.conversa()).estado, 'bot');
   }],
   'app Conversas: sem senha forte criada, não mostra nada': [{ CONVERSAS_SENHA: 'curta' }, async t => {
     for (const rota of ['lista', 'entrar']) assert.equal((await t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, rota === 'entrar' ? { method: 'POST', body: '{"senha":"curta"}' } : {})).status, 503);

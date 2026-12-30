@@ -1,10 +1,10 @@
-// App "Conversas": mostra o que o bot e os clientes escreveram. Só lê; nada fica gravado no celular
+// App "Conversas": mostra o que o bot e os clientes escreveram e deixa responder. Nada fica gravado no celular
 // além de até onde cada conversa já foi lida.
 const $ = s => document.querySelector(s);
 const el = (tag, classe, ...filhos) => { const e = document.createElement(tag); if (classe) e.className = classe; e.append(...filhos.filter(f => f != null)); return e; };
 const QUEM = { cliente: 'cliente', bot: 'bot', atendente: 'atendente' };
 const conversas = new Map();
-let desde = 0, relogio = 0, buscando = false, chegou = 0, dentro = false, aberta = '', mostrada = '';
+let desde = 0, relogio = 0, buscando = false, deNovo = false, chegou = 0, dentro = false, aberta = '', mostrada = '';
 
 let lidas = {};
 try { lidas = JSON.parse(localStorage.getItem('lidas')) || {}; } catch {}
@@ -40,7 +40,7 @@ async function api(rota, corpo) {
 function avisar(texto) { for (const a of document.querySelectorAll('.aviso')) { a.hidden = !texto; if (a.textContent !== texto) a.textContent = texto; } }
 
 async function buscar() {
-  if (buscando) return;
+  if (buscando) { deNovo = true; return; }
   clearTimeout(relogio);
   buscando = true;
   try {
@@ -61,7 +61,8 @@ async function buscar() {
     if (!dentro) { $('#app').hidden = false; $('#vazia').hidden = false; $('#vazia').textContent = 'Carregando as conversas…'; }
     avisar(chegou ? `Sem conexão. Mostrando até ${hora(chegou)}.` : 'Sem conexão. Tentando de novo.');
   } finally { buscando = false; }
-  if (!document.hidden) relogio = setTimeout(buscar, 4000);
+  if (!document.hidden) relogio = setTimeout(buscar, deNovo ? 0 : 4000);
+  deNovo = false;
 }
 
 function pedirSenha(erro) {
@@ -153,7 +154,7 @@ function desenharPedido(c) {
   const linha = (nome, valor, classe = '') => { const e = el('p', 'item ' + classe, el('span', '', nome), el('i')); e.dataset.valor = brl(valor); return e; };
   b.replaceChildren(el('span', cor, frase), ...(tem ? [el('span', 'neutro', `Pedido ${brl(v.total)}`), el('i', '', '❯')] : []));
   b.disabled = !tem; b.setAttribute('aria-expanded', String(tem && verPedido));
-  $('#motivo').hidden = !(c.estado === 'atendente' && c.motivo); $('#motivo').textContent = c.motivo ?? '';
+  $('#motivo').hidden = !(c.estado === 'atendente' && c.motivo && c.motivo !== 'Um atendente assumiu a conversa.'); $('#motivo').textContent = c.motivo ?? '';
   $('#pedido').hidden = !tem || !verPedido;
   if (!tem) return;
   const pago = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão', credito: 'Cartão de crédito', debito: 'Cartão de débito' }[p.pagamento];
@@ -182,6 +183,7 @@ function desenharConversa() {
   $('#titulo').textContent = nome(c); $('#fone').textContent = nome(c) === f ? '' : f;
   if (mostrada !== c.nome) verPedido = false;
   desenharPedido(c);
+  desenharResposta(c);
   // Só troca o que mudou, para as fotos não piscarem.
   const outra = mostrada !== c.nome, novas = [];
   if (outra) { msgs.replaceChildren(); noFim = true; mostrada = c.nome; }
@@ -200,6 +202,67 @@ function desenharConversa() {
   if (noFim) descer();
 }
 
+// ---- Responder ----
+// O id acompanha o texto: tentar de novo depois de uma falha não manda duas vezes.
+const rascunhos = new Map(), campo = $('#texto'), humano = c => ['atendente', 'recusado', 'cozinha'].includes(c.estado);
+let ocupado = false, escrevendo = '';
+const novoId = () => crypto.randomUUID();
+function ajustar() { campo.style.height = 'auto'; campo.style.height = Math.min(campo.scrollHeight, 144) + 'px'; if (noFim) descer(); }
+function falhar(texto) { $('#falha').hidden = !texto; $('#falha').textContent = texto; if (noFim) descer(); }
+
+function desenharResposta(c) {
+  if (escrevendo !== c.nome) { escrevendo = c.nome; campo.value = rascunhos.get(c.nome)?.texto ?? ''; falhar(''); requestAnimationFrame(ajustar); }
+  // A resposta que parecia perdida chegou: não deixa o texto ali para ser mandado de novo.
+  const r = rascunhos.get(c.nome);
+  if (r?.id && !ocupado && c.msgs.some(m => m.id === r.id)) { rascunhos.delete(c.nome); campo.value = ''; falhar(''); requestAnimationFrame(ajustar); }
+  $('#responder').hidden = $('#devolver').hidden = !humano(c);
+  $('#assumir').hidden = humano(c);
+}
+
+async function comandar(tipo, texto = '', id = novoId()) {
+  const conversa = aberta, botoes = [$('#assumir'), $('#devolver'), $('#responder button')];
+  if (ocupado || !conversa) return false;
+  ocupado = true; botoes.forEach(b => { b.disabled = true; }); falhar('');
+  try { await api('comando', { id, conversa, tipo, texto }); return true; }
+  catch (e) {
+    if (e.status === 401) pedirSenha('Entre de novo para continuar.');
+    else if (conversa === aberta) falhar(e.status ? e.message : 'Sem conexão. Tente de novo.');
+    return false;
+  } finally { ocupado = false; botoes.forEach(b => { b.disabled = false; }); if (dentro) buscar(); }
+}
+
+campo.addEventListener('input', () => { rascunhos.set(aberta, { texto: campo.value }); ajustar(); });
+campo.addEventListener('keydown', e => {
+  // No computador, Enter envia e Shift+Enter pula a linha. No celular, Enter pula a linha.
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('#responder').requestSubmit(); }
+});
+$('#responder').addEventListener('submit', async e => {
+  e.preventDefault();
+  const conversa = aberta, texto = campo.value.trim();
+  if (!texto || ocupado) return;
+  const r = { texto: campo.value, id: rascunhos.get(conversa)?.id ?? novoId() };
+  rascunhos.set(conversa, r);
+  noFim = true;
+  if (!(await comandar('responder', texto, r.id))) return;
+  if (rascunhos.get(conversa) !== r) return; // já escreveu outra coisa enquanto enviava
+  rascunhos.delete(conversa);
+  if (aberta === conversa) { campo.value = ''; ajustar(); }
+});
+$('#responder button').addEventListener('pointerdown', e => e.preventDefault()); // o teclado continua aberto
+$('#assumir').addEventListener('click', () => comandar('assumir'));
+$('#devolver').addEventListener('click', () => comandar('devolver'));
+
+// O teclado do iPhone cobre a página em vez de diminuir: usa só a parte que sobra.
+const vista = window.visualViewport;
+function caber() {
+  const teclado = innerHeight - vista.height > 120 || document.documentElement.clientHeight - vista.height > 120;
+  document.body.classList.toggle('teclado', teclado);
+  if (teclado) document.documentElement.style.setProperty('--alto', vista.height + 'px'); else document.documentElement.style.removeProperty('--alto');
+  document.body.style.top = teclado ? vista.offsetTop + 'px' : '';
+  if (noFim) descer();
+}
+if (vista) for (const x of ['resize', 'scroll']) vista.addEventListener(x, caber);
+
 // ---- Toques ----
 $('#entrar').addEventListener('submit', async e => {
   e.preventDefault();
@@ -211,6 +274,7 @@ $('#entrar').addEventListener('submit', async e => {
 $('#sair').addEventListener('click', async () => {
   try { await api('sair', {}); } catch { return avisar('Sem conexão. Não deu para sair agora.'); }
   try { localStorage.removeItem('lidas'); } catch {} lidas = {};
+  rascunhos.clear(); $('#texto').value = '';
   history.replaceState(null, '', '/conversas/'); aberta = ''; desenharConversa(); pedirSenha('');
 });
 $('#lista').addEventListener('click', e => {

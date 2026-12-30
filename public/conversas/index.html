@@ -44,6 +44,7 @@
       <header>
         <button id="voltar" type="button" aria-label="Voltar para a lista"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div><h2 id="titulo"></h2><p id="fone"></p></div>
+        <button id="devolver" type="button" hidden>Devolver ao bot</button>
       </header>
       <p class="aviso" role="status" hidden></p>
       <div id="msgs" tabindex="0" aria-label="Mensagens"></div>
@@ -51,6 +52,12 @@
         <div id="pedido" hidden></div>
         <p id="motivo" hidden></p>
         <button id="estado" class="barra" type="button" aria-controls="pedido"></button>
+        <p id="falha" role="alert" hidden></p>
+        <button id="assumir" type="button" hidden>Assumir para responder</button>
+        <form id="responder" hidden>
+          <div class="campo"><textarea id="texto" rows="1" maxlength="4000" placeholder="responder o cliente" aria-label="Resposta para o cliente"></textarea></div>
+          <button aria-label="Enviar"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </form>
       </div>
     </div>
   </main>

@@ -1,8 +1,9 @@
-// App "Conversas" (public/conversas): só leitura, no celular, com senha. A página é pública e não tem
+// App "Conversas" (public/conversas): ler e responder os clientes no celular, com senha. A página é pública e não tem
 // nenhum dado; as conversas só saem daqui para quem entrou.
 import { mesmoTexto, assinar } from './seguranca.js';
 import { baixar } from './whatsapp.js';
 
+const COMANDOS = ['responder', 'assumir', 'devolver']; // encerrar e mudar cadastro, só no app da comanda
 const BISCOITO = 'conversas', DURA = 30 * 86400, MINIMO = 12;
 // Só estes abrem na tela. O resto (HTML, SVG...) poderia rodar código com a sessão aberta: vai como arquivo.
 const ABRE = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/;
@@ -32,6 +33,18 @@ async function entrar(req, env) {
   return json({ ok: true }, 200, await entrada(env));
 }
 
+/** Assumir a conversa, responder o cliente ou devolver ao bot. O mesmo id nunca é feito duas vezes. */
+async function comando(req, env, url) {
+  // Só a própria página pode mandar, mesmo que outro site use a sessão deste celular.
+  if (req.headers.get('origin') !== url.origin) return json({ erro: 'Pedido de outra página.' }, 403);
+  const c = await req.json().catch(() => null);
+  if (!COMANDOS.includes(c?.tipo) || typeof c.id !== 'string' || !/^[\w-]{8,64}$/.test(c.id) || typeof c.conversa !== 'string') return json({ erro: 'Comando inválido.' }, 400);
+  try {
+    const r = await env.CONVERSA.getByName(c.conversa).comando({ id: c.id, tipo: c.tipo, texto: typeof c.texto === 'string' ? c.texto : '' });
+    return r.ok ? json({ ok: true }) : json({ erro: r.erro }, 409);
+  } catch (e) { console.error('Comando do app Conversas falhou:', e.message); return json({ erro: 'O bot não conseguiu fazer isso agora. Tente de novo.' }, 500); }
+}
+
 async function arquivo(env, url) {
   const m = await env.CONVERSA.getByName(url.searchParams.get('conversa') || '-').midia(url.searchParams.get('id') || '');
   if (!m) return json({ erro: 'Este arquivo não está mais aqui.' }, 404);
@@ -53,6 +66,7 @@ export async function painel(req, env, url) {
   const ate = await entrou(req, env);
   if (!ate) return json({ erro: 'Entre com a senha.' }, 401);
   if (rota === 'GET arquivo') return arquivo(env, url);
+  if (rota === 'POST comando') return comando(req, env, url);
   if (rota !== 'GET lista') return json({ erro: 'Não existe.' }, 404);
   // Quem usa o app sempre não precisa digitar a senha de novo a cada mês.
   const renova = ate - Date.now() / 1000 < DURA / 2 ? await entrada(env) : {};
