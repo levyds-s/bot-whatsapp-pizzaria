@@ -26,6 +26,8 @@ export class Conversa extends DurableObject {
     super(ctx, env);
     this.teste = env.MODO_TESTE === 'sim';
     this.juntar = Number(env.JUNTAR_MS) || 2500;  // espera o cliente terminar de mandar em pedaços
+    // A IA local começa a pensar já nessa pausa; a resposta só sai no fim dela. Com o Claude não, porque a pergunta descartada seria paga.
+    this.cedo = env.IA_KEY && env.PENSAR_CEDO === 'sim' ? Number(env.CEDO_MS) || 400 : 0;
     this.avisar = Number(env.AVISAR_MS) || 60_000; // a loja não respondeu: avisa o cliente
     ctx.blockConcurrencyWhile(async () => { this.s = (await ctx.storage.get('s')) ?? null; });
   }
@@ -106,7 +108,7 @@ export class Conversa extends DurableObject {
       this.#largarPedido();
       this.abortar?.abort();
       this.s = this.#nova(base);
-      if (this.env.COMANDA_KEY) this.s.paraFila.push({ id: 'cliente-' + this.s.pedidoId, tipo: 'cliente', metodo: 'GET', caminho: '/bot/cliente?telefone=' + fone });
+      if (this.env.COMANDA_KEY) this.s.semCadastro = !!this.s.paraFila.push({ id: 'cliente-' + this.s.pedidoId, tipo: 'cliente', metodo: 'GET', caminho: '/bot/cliente?telefone=' + fone });
     }
     const s = Object.assign(this.s, base);
     s.vistos = [...s.vistos, m.id].slice(-100);
@@ -126,7 +128,10 @@ export class Conversa extends DurableObject {
         // Se o bot já estava pensando, a resposta antiga é descartada e ele lê tudo de novo.
         s.vez++; s.falhas = 0;
         this.abortar?.abort();
-        s.prazos.responder = agora + (Bot.completa(s.c, casa(this.env, s.cadastro, this.app)) ? Math.min(1000, this.juntar) : this.juntar);
+        const completa = Bot.completa(s.c, casa(this.env, s.cadastro, this.app));
+        s.prazos.responder = s.soltar = agora + (completa ? Math.min(1000, this.juntar) : this.juntar);
+        s.cedo = !!this.cedo && !completa;
+        if (s.cedo && !s.semCadastro) s.prazos.responder = Math.min(s.soltar, agora + this.cedo);
       } // com uma pessoa atendendo, o bot fica quieto
     }
     if (s.paraFila.length) s.prazos.fila = agora;
@@ -218,6 +223,10 @@ export class Conversa extends DurableObject {
     const s = this.s;
     if (!s) return;
     if (tipo === 'cliente') {
+      if (id === 'cliente-' + s.pedidoId) {
+        s.semCadastro = false; // a IA esperava o endereço do cliente para começar
+        if (s.cedo && s.prazos.responder) s.prazos.responder = Math.min(s.prazos.responder, Math.max(Date.now(), s.ultima + this.cedo));
+      }
       if (id === 'cliente-' + s.pedidoId && status === 200 && corpo.endereco) s.cadastro = [corpo.endereco, corpo.referencia, corpo.bairro && `bairro ${corpo.bairro}`].filter(Boolean).join(', ');
     } else if (id !== s.pedidoId && !id.startsWith(s.pedidoId + '.')) return; // de uma conversa anterior
     else if (tipo === 'pedido') {
@@ -313,6 +322,12 @@ export class Conversa extends DurableObject {
 
   async #responder() {
     const s = this.s, vez = s.vez, velha = () => this.s !== s || s.vez !== vez;
+    if (s.cedo && Date.now() < s.soltar) {
+      // Com outra pergunta na IA, começar cedo só atrasaria quem já está esperando.
+      const ocupada = await this.env.IA.getByName('loja').ocupada();
+      if (velha()) return;
+      if (ocupada) { s.cedo = false; s.prazos.responder = s.soltar; return; }
+    }
     // Sai junto com a pergunta à IA, sem segurar. #enviarTudo espera por ele, para não aparecer depois da resposta.
     if (s.ultimaMsg) this.ctx.waitUntil(this.digitando = digitando(this.env, s.numeroId, s.ultimaMsg));
     for (const m of s.c.msgs) if (m.audio && !m.texto) {
@@ -345,6 +360,8 @@ export class Conversa extends DurableObject {
       if (!erroFixo(e) && ++s.falhas < 3) { s.prazos.responder = Date.now() + 4000 * s.falhas; return; }
       return this.#pessoa(local ? (e.message.includes(DESLIGADA) ? `${DESLIGADA}.` : 'A IA local não respondeu.') : `O Claude não respondeu (${e.status ?? e.name}).`, CHAMAR);
     }
+    const falta = s.soltar - Date.now(), { signal } = this.abortar;
+    if (falta > 0 && !velha()) await new Promise(ok => { const t = setTimeout(ok, falta); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
     if (velha()) return;
     s.falhas = 0;
     s.c = copia;

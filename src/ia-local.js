@@ -33,6 +33,9 @@ export class Ia extends DurableObject {
     });
   }
 
+  /** Já há pergunta esperando resposta? */
+  async ocupada() { return this.esperando.size > 0; }
+
   /** O cliente escreveu de novo: larga a pergunta antiga e libera a vaga no computador. */
   async cancelar(id) {
     const e = this.esperando.get(id);
