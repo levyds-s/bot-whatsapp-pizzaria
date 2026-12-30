@@ -5,7 +5,7 @@ globalThis.Bot = (() => {
   const brl = c => 'R$ ' + (c / 100).toFixed(2).replace('.', ',');
   const PAG = { dinheiro: 'Dinheiro', pix: 'Pix', credito: 'Cartão de crédito', debito: 'Cartão de débito', cartao: 'Cartão' };
   const vazio = () => ({ tipo: null, cliente: '', endereco: '', referencia: '', bairro: '', pagamento: null, trocoPara: null, itens: [], obs: '' });
-  const nova = () => ({ estado: 'bot', msgs: [], pedido: vazio(), mostrada: '', resumo: '', motivo: '', uso: { chamadas: 0, enviados: 0, recebidos: 0 } });
+  const nova = () => ({ estado: 'bot', msgs: [], pedido: vazio(), mostrada: '', resumo: '', motivo: '', notas: [], uso: { chamadas: 0, enviados: 0, recebidos: 0 } });
 
   const FOTOS = ['pizzas', 'paes', 'pasteis', 'sanduiches', 'bebidas']; // uma foto do cardápio para cada
   // Fotos do cardápio: só quando o cliente pede ou a resposta fala delas, e cada uma vai uma vez. De novo, só se ele pedir.
@@ -56,6 +56,110 @@ globalThis.Bot = (() => {
   const cobranca = (v, cfg) => codigoPix({ chave: cfg.pix, valor: v.total, nome: cfg.pixNome || undefined, cidade: cfg.pixCidade || undefined });
   const PEDE_PIX = /\b(pix|chave|codigo|copia e cola)\b/, JA_PAGOU = /\b(paguei|pago|feito|fiz|mandei|enviei|comprovante|transferi)\b/;
 
+  // "Misto de calabresa" serve para o Misto-calabresa e para o X-Misto de calabresa: o bot pergunta qual, uma vez por sabor.
+  function mistosEmDuvida(c, p) {
+    const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), fala = norm(c.msgs.slice(fim + 1).map(m => m.texto).join(' '));
+    const achar = nome => CARDAPIO.itens.find(i => i.categoria === 'Sanduíches' && norm(i.nome) === nome);
+    return ['calabresa', 'frango', 'bacon'].flatMap(s => {
+      const simples = achar(`misto ${s}`), x = achar(`x misto de ${s}`);
+      if (!simples || !x || c.duvidas?.includes(s)) return [];
+      const falou = [...fala.matchAll(new RegExp(`(\\w+ )?\\bmistos? (?:de|com) ${s}\\b`, 'g'))].some(m => !/^(x|pastel|pasteis|pao|paes|paozinho|paezinhos|pizza|residencial) $/.test(m[1] ?? ''));
+      const jaDisse = new RegExp(`\\b(x mistos? de ${s}|(sem|com) carne(?! de sol))\\b`).test(fala) || [simples, x].some(i => { const v = Object.values(i.precos)[0] / 100; return new RegExp(`\\b(?:de|r) ${v}\\b|\\b${v} (?:reais|real|conto)`).test(fala); }); // só preço: 'rua 12' não conta
+      const nomes = [norm(simples.nome), norm(x.nome)];
+      return falou && !jaDisse && p.itens.some(i => nomes.includes(norm(i?.nome))) ? [{ s, simples, x, nomes }] : [];
+    });
+  }
+  // "Misto-bacon" é o nome exato do sem carne. Se a IA anotou o X-Misto de bacon, troca de volta.
+  function mistoPeloNome(c, p) {
+    const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), fala = norm(c.msgs.slice(fim + 1).map(m => m.texto).join(' '));
+    const achar = nome => CARDAPIO.itens.find(i => i.categoria === 'Sanduíches' && norm(i.nome) === nome);
+    for (const s of ['calabresa', 'frango', 'bacon']) {
+      const simples = achar(`misto ${s}`), x = achar(`x misto de ${s}`);
+      if (!simples || !x) continue;
+      const e = (i, item) => norm(i?.nome) === norm(item.nome), falou = [...fala.matchAll(new RegExp(`(\\w+ )?\\bmistos? ${s}\\b`, 'g'))];
+      if (!falou.length || falou.some(m => /^(x|pastel|pasteis|pao|paes|paozinho|paezinhos|pizza|residencial) $/.test(m[1] ?? '')) || new RegExp(`\\bx mistos?\\b|\\bcom carne(?! de sol)|\\b${Object.values(x.precos)[0] / 100} (?:reais|real|conto)`).test(fala)) continue;
+      if (c.pedido.itens.some(i => e(i, x)) || p.itens.some(i => e(i, simples))) continue; // já tinha um X, ou pediu os dois
+      p.itens = p.itens.map(i => e(i, x) ? { ...i, nome: simples.nome } : i);
+    }
+  }
+  // "Com carne" no X-Misto e "sem carne" no Misto só repetem o item. Na observação, mudariam a comanda e o bot perguntaria de novo.
+  function mistoSemRepetir(p) {
+    p.itens = p.itens.map(i => {
+      const n = norm(i?.nome), sobra = n.startsWith('x misto') ? 'com carne' : n.startsWith('misto') ? 'sem carne' : '';
+      return sobra && norm(i.obs) === sobra ? { ...i, obs: '' } : i;
+    });
+  }
+  // Alergia ou restrição: a resposta é sempre esta. O bot nunca diz o que é seguro comer.
+  const ALERGIA = /\b(alerg\w*|intoleran\w*|celiac\w*|gluten|lactose|anafila\w*)\b/;
+  const CUIDADO = 'Como envolve alergia ou restrição alimentar, prefiro que uma pessoa da equipe confirme os ingredientes com você, tá certo?\n\nVou chamar alguém agora. É só um pouquinho.';
+  const semObs = p => ({ ...p, obs: '', itens: (p.itens ?? []).map(i => i && typeof i === 'object' ? { ...i, obs: '' } : i) });
+  // No Bôto a taxa muda depois da pista. Só vale o lado que o cliente disse: um "sim" não responde "até a pista ou depois dela?".
+  const LADO = 'No Bôto, a entrega muda depois da pista. Você mora *antes* ou *depois* da pista?';
+  function ladoEmDuvida(c, p, cfg) {
+    if (p.tipo === 'retirada' || !/\bpista\b/.test(norm(p.bairro)) || /\bpista\b/.test(norm(cfg.cadastro))) return false;
+    return !c.msgs.some((m, i) => m.de === 'cliente' && (/\bpista\b/.test(norm(m.texto)) || (/\b(ate|antes|depois|apos|passa|passando)\b/.test(norm(m.texto)) && c.msgs.slice(0, i).findLast(x => x.de !== 'cliente')?.texto?.includes('pista'))));
+  }
+  // A IA reescreve observações por conta própria ao ler a confirmação. Só vale se o cliente pediu a mudança nesta mensagem.
+  function obsPedida(fala, antes, depois) {
+    if (/\b(sem|com|mas|so|nao|tir\w*|troc\w*|mud\w*|coloc\w*|bot[ae]\w*|po[er]\w*|acrescent\w*|menos|mais|bem|parte|separad\w*)\b/.test(fala)) return true;
+    const textos = p => norm([p.obs, ...(p.itens ?? []).map(i => i?.obs)].filter(Boolean).join(' ')).split(' '), velhas = new Set(textos(antes)), ditas = new Set(fala.split(' '));
+    return textos(depois).some(x => x.length > 3 && !velhas.has(x) && ditas.has(x));
+  }
+  // "Bacon a mais" na observação não é cobrado: tem que ser item de Adicionais.
+  function adicionalNaObs(p, c) {
+    const extras = CARDAPIO.itens.filter(i => i.categoria === 'Adicionais'), tem = new Set((p.itens ?? []).filter(i => i?.categoria === 'Adicionais' || extras.some(e => norm(e.nome) === norm(i?.nome) && !i?.categoria)).map(i => norm(i.nome)));
+    const erros = [], era = new Set((c.pedido.itens ?? []).filter(i => i?.categoria === 'Adicionais').map(i => norm(i.nome)));
+    for (const it of p.itens ?? []) {
+      const o = norm(it?.obs ?? '');
+      if (/\b(sem|tirar|tira)\b/.test(o)) continue;
+      // Também vale para o adicional que já era item e a IA passou para a observação ("com ovo"): sairia da conta.
+      for (const e of extras) if ((/\b(a mais|adicional|extra|acrescent\w*)\b/.test(o) || era.has(norm(e.nome))) && new RegExp(`\\b${norm(e.nome)}\\b`).test(o) && !tem.has(norm(e.nome))) erros.push(`"${it.obs}" é adicional pago: ponha "${e.nome}" como item da categoria "Adicionais", com a qtd, e tire da observação`);
+    }
+    return erros;
+  }
+  // "1x X-Burguer (com mais um ovo)" e "1x Ovo": a cozinha poderia pôr dois. Fica só o item, se der para saber onde ele vai.
+  function adicionalRepetido(p) {
+    const itens = (p.itens ?? []).filter(i => i && typeof i === 'object'), extras = itens.filter(i => i.categoria === 'Adicionais'), outros = itens.filter(i => i.categoria !== 'Adicionais');
+    for (const it of outros) for (const e of extras) {
+      if (!norm(e.nome) || !(e.obs || (outros.length === 1 && (it.qtd ?? 1) === 1))) continue;
+      const so = new RegExp(`^(?:com |mais |um |uma |\\d+ |extra |adicional |de |porcao )*${norm(e.nome)}s?(?: a mais| extra| adicional)?$`);
+      it.obs = String(it.obs ?? '').split(/\s*[,;]\s*/).filter(x => !so.test(norm(x))).join(', ');
+    }
+  }
+  // Adicional custa a mais: só entra se o ingrediente apareceu na conversa. Aceita erro de escrita ("catupiri").
+  const TAMBEM = { queijo: ['mussarela', 'mucarela'], ovo: ['egg'] };
+  function distancia(a, b) {
+    let l = [...Array(b.length + 1).keys()];
+    for (let i = 1; i <= a.length; i++) l = l.reduce((n, _, j) => (n.push(j ? Math.min(n[j - 1] + 1, l[j] + 1, l[j - 1] + (a[i - 1] !== b[j - 1])) : i), n), []);
+    return l[b.length];
+  }
+  function adicionalInventado(c, p) {
+    const ja = new Set((c.pedido.itens ?? []).filter(i => i?.categoria === 'Adicionais').map(i => norm(i.nome)));
+    const ditas = norm(c.msgs.map(m => m.texto ?? '').join(' ')).split(' ');
+    return (p.itens ?? []).filter(i => i?.categoria === 'Adicionais' && norm(i.nome) && !ja.has(norm(i.nome))).filter(i => {
+      const nomes = norm(i.nome).split(' ').filter(x => x.length > 2);
+      return ![...nomes, ...nomes.flatMap(x => TAMBEM[x] ?? [])].some(x => ditas.some(d => d === x || d === x + 's' || (x.length > 4 && distancia(d, x) <= 2)));
+    }).map(i => `O cliente não pediu o adicional "${i.nome}": tire do pedido e da resposta`);
+  }
+  // Pergunta não confirma o pedido, mesmo que a IA diga que sim: "vocês já mandaram pra cozinha?", "demora quanto".
+  function perguntou(c) {
+    const fala = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto ?? '').join(' ');
+    return fala.includes('?') || /^(?:mas |e |ai )?(?:quanto|quantos|quantas|quando|qual|quais|onde|cade|como|que horas?|por ?que|sera que|demora|aceita|aceitam|tem|(?:voces|vcs|ja) (?:ja )?(?:mandaram|enviaram|fizeram|aceitam?|tem|entregam?|foi|saiu|sai|ta|esta))\b/.test(norm(fala));
+  }
+  // Frases que a IA às vezes escreve e não valem aqui: pergunta de pagamento já respondido,
+  // e "vai para a cozinha" antes de o cliente confirmar. As marcas [[...]] ficam sempre.
+  function semFrasesErradas(texto, p) {
+    const pago = p.pagamento && (p.pagamento !== 'dinheiro' || p.trocoPara != null);
+    const ruim = f => {
+      const n = norm(f);
+      if (pago && f.includes('?') && /\b(pix|cartao|credito|debito|dinheiro|pagamento|pagar|troco)\b/.test(n) && !/\b(comprovante|chave)\b/.test(n)) return true;
+      // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
+      if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
+      return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
+    };
+    const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
+    return limpo.replace(/\[\[[^\]]*\]\]/g, '').trim() ? limpo : texto.trim();
+  }
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -142,7 +246,8 @@ globalThis.Bot = (() => {
     const l = ['*Seu pedido*'];
     for (const x of v.linhas) l.push(`${x.qtd}x ${x.nome}${x.obs ? ` (${x.obs})` : ''}`);
     l.push('');
-    if (p.tipo === 'entrega') l.push([p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro, p.referencia].filter(Boolean).join(', '));
+    // A tabela diz "só de dia" no Bôto, mas a casa entrega à noite também (Levy, 30/12).
+    if (p.tipo === 'entrega') l.push([p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', '));
     else l.push('Retirada na pizzaria' + (p.cliente ? `, em nome de ${p.cliente}` : ''));
     if (p.pagamento) l.push(PAG[p.pagamento] + (v.troco ? `, troco para ${brl(v.troco)}` : ''));
     if (p.obs) l.push(p.obs);
@@ -250,21 +355,99 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   };
   const CHAMAR = 'Vou chamar uma pessoa da equipe para ver isso com você, tá certo? É só um pouquinho.';
 
+  // ---- Respostas na hora: mensagens que o código entende sozinho, sem ocupar a IA ----
+  // Só vale quando a mensagem INTEIRA é isso. Qualquer coisa a mais vai para a IA.
+  const um = l => l[Math.floor(Math.random() * l.length)];
+  const OI = '(?:(?:oi+e?|ola|opa|alo|e ai|bom dia|boa tarde|boa noite)(?: |$))+(?:(?:tudo bem|td bem|tudo bom|tudo certo|blz|beleza|pessoal|gente)(?: |$))?';
+  const SO_OI = new RegExp(`^${OI}$`);
+  const SO_CARDAPIO = new RegExp(`^(?:${OI})?(?:(?:me |pode |poderia |quero |queria |gostaria de |voces |vcs )*(?:mandar?|enviar?|envie|mostrar?|passar?|ver|tem) )?(?:me )?(?:o |seu |de )*(?:cardapio|menu)(?: (?:por favor|pfv|pf|ai|completo|de hoje))*$`);
+  const SO_ABERTO = new RegExp(`^(?:${OI})?(?:(?:voces|vcs|ai) )?(?:ainda |ja )?(?:(?:estao|esta|tao|ta) )?(?:abertos?|aberta|atendendo|funcionando)(?: (?:hoje|agora|ainda|ai))*$`);
+  const SO_HORARIO = new RegExp(`^(?:${OI})?(?:qual (?:e )?o horario(?: de (?:voces|vcs|funcionamento|atendimento))?|(?:que|ate que) horas? (?:voces |vcs )?(?:abre|abrem|fecha|fecham|funciona|funcionam|ficam abertos))$`);
+  const SO_PRECO = new RegExp(`^(?:${OI})?(?:quanto (?:e|custa|ta|esta|fica)|qual (?:e )?o (?:preco|valor) d[oae]) (?:(?:o|a|um|uma) )?(.+)$`);
+  const SO_SIM = /^(?:sim|s|ss|isso|isso mesmo|isso ai|certo|certinho|ok|okay|ta certo|esta certo|tudo certo|ta otimo|pode ser|confirmo|confirmado|pode confirmar|pode fechar|pode mandar|pode anotar|beleza|blz|perfeito|sim (?:pode ser|isso|isso mesmo|ta certo|tudo certo|pode|pode mandar|confirmo|obrigad[oa]))(?: (?:e )?(?:(?:pode )?(?:mandar?|fazer|preparar)(?: logo| rapido| ver)?|faz(?: logo)?|obrigad[oa]|obg|valeu|vlw|por favor|pfv|logo))*$/; // "sim, manda logo", "isso, obrigado"
+  const SO_PAGA = /^(?:(?:vai ser |vou pagar |pago |pode ser |e )?(?:no |na |em |com |pelo )?)(pix|pic|cartao|credito|debito|cartao de credito|cartao de debito)(?: mesmo)?$/;
+  // Todas as perguntas da mensagem são sobre confirmar? "Quer uma bebida?" não pode fechar o pedido.
+  const CONFIRMA = /\b(confere|confira|confir\w*|tudo certo|certinho|ta certo|esta certo|fechar)\b/;
+  const OFERTA = /\b(borda|bebida|refri\w*|adicional|mais algum\w*|algo mais|quer|querer|troco|trocar|mudar|tirar|colocar|acrescentar|incluir|nome|bairro|numero|endereco|rua|ou)\b/;
+  function soConfirma(texto) {
+    const fora = texto.replace(/\*Seu pedido\*[\s\S]*?\*Total: [^\n]*/g, '\n').split(/(?<=[?!.])\s+|\n+/).filter(x => norm(x)), perguntas = fora.filter(x => x.includes('?') && (!/\b(viu|ta|ne|ok)$/.test(norm(x)) || OFERTA.test(norm(x)))).map(norm); // "Até 60 minutos, viu?" não é pergunta
+    // Com a comanda na mesma mensagem e sem outra pergunta, o "sim" é para ela.
+    return perguntas.length ? perguntas.every(x => CONFIRMA.test(x) && !OFERTA.test(x)) : texto.includes('*Total: ') || fora.some(x => CONFIRMA.test(norm(x))) && !fora.some(x => OFERTA.test(norm(x)));
+  }
+  function naHora(c, cfg) {
+    const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), novas = c.msgs.slice(fim + 1), antes = c.msgs[fim], t = norm(novas.map(m => m.texto).join(' '));
+    if (c.estado !== 'bot' || !t || t.length > 80 || novas.some(m => m.midia) || fechado(cfg) || cfg.horario) return null;
+    const r = (resposta, mais) => ({ resposta, pedido: c.pedido, clienteConfirmou: false, atendente: null, resumo: c.resumo || 'O cliente começou a conversa. Ainda sem pedido.', ...mais });
+    const vazia = !c.pedido.itens.length;
+    if (SO_OI.test(t)) {
+      if (antes || !vazia) return null;
+      const oi = /bom dia|boa tarde|boa noite/.test(t) || cfg.hora >= '18:00' ? (cfg.hora >= '18:00' ? 'Boa noite' : t.match(/bom dia|boa tarde|boa noite/)[0].replace(/^b/, 'B')) : 'Oi';
+      const pede = cfg.cadastro ? um(['Me conta o que vai querer hoje e como prefere pagar.', 'Pode mandar seu pedido e a forma de pagamento.']) : um(['Me manda seu pedido, o endereço e como prefere pagar.', 'Pode mandar o pedido, a rua com o número e a forma de pagamento.', 'O que vai querer hoje? Me passa também o endereço e como prefere pagar.']);
+      return r(`${um([`${oi}! Que bom ter você aqui 🍕`, `${oi}, tudo bem? 😊`, `${oi}! Aqui é da Pizzaria Crislanne 🧡`])}\n\n${pede}`);
+    }
+    if (SO_CARDAPIO.test(t)) return r(um(['Claro! Dá uma olhada 😋', 'Tá aqui o nosso cardápio 😋', 'Aqui está o cardápio, viu?']) + '\n\n' + um(['Quando escolher, é só me mandar aqui.', 'Qualquer dúvida, me pergunta.', 'Depois me diz o que vai querer.']) + '[[CARDAPIO]]');
+    if (cfg.hora && cfg.dia && !/\b(\d+ ?h|hor[aá]|abr|fech|feriado)/i.test(cfg.extra ?? '')) { // recado da casa sobre horário: a IA lê
+      if (SO_ABERTO.test(t)) return r(um(['Estamos sim! Hoje vamos até as 22h.', 'Sim, estamos abertos até as 22h 😊', 'Tá aberto sim, até as 22h.']) + (vazia ? '\n\n' + um(['Vai querer o quê?', 'Pode mandar seu pedido.']) : ''));
+      if (SO_HORARIO.test(t)) return r('A gente abre todos os dias, menos terça, das 18h às 22h.' + (vazia ? '\n\nHoje estamos abertos, viu? Pode mandar seu pedido.' : ''));
+    }
+    const nome = t.match(SO_PRECO)?.[1], iguais = nome && !cfg.falta ? CARDAPIO.itens.filter(i => norm(i.nome) === nome) : [];
+    if (iguais.length === 1 && Object.keys(iguais[0].precos).length === 1 && iguais[0].categoria !== 'Bordas') return r(`${/^(coca|pepsi|cajuina|pitchulinha|vitamina|coxinha|batata|calabresa|carne)/.test(nome) ? 'A' : 'O'} ${iguais[0].nome} é ${brl(Object.values(iguais[0].precos)[0])}.\n\n${um(['Vai querer?', 'Quer pedir?'])}`);
+    // "Sim" para uma mensagem que só pede para confirmar a comanda mostrada: fecha com o que o cliente viu, sem a IA.
+    // Sem a comanda na mesma mensagem, "ok" pode ser só "entendi": a IA decide.
+    if (SO_SIM.test(t) && c.pedido.pagamento && c.mostrada && c.mostrada === marca(c.pedido) && antes?.de === 'bot' && !antes.tipo && validar(c.pedido, cfg).completo && soConfirma(antes.texto) && (antes.texto.includes('*Total: ') || (antes.texto.includes('?') && !/^(ok|okay|beleza|blz|perfeito)\b/.test(t)))) return r('Certo!', { clienteConfirmou: true, resumo: `${c.resumo} O cliente viu a comanda e confirmou.`.trim() });
+    // "Sim" ou a forma de pagamento, logo depois da comanda e só se a pergunta era essa.
+    const [, final] = antes?.de === 'bot' && !antes.tipo ? antes.texto.split(/\*Total: [^\n]*/) : [];
+    if (final === undefined || !c.mostrada || c.mostrada !== marca(c.pedido) || (final.match(/\?/g) ?? []).length > 2) return null;
+    const pergunta = norm(final), paga = t.match(SO_PAGA)?.[1];
+    const fechar = p => validar(p, cfg).completo ? r('Certo!', { pedido: p, clienteConfirmou: true, resumo: `${c.resumo} O cliente viu a comanda e confirmou.`.trim() }) : null;
+    if (SO_SIM.test(t) && c.pedido.pagamento && /^(?:ta |esta |tudo )?(?:tudo certo|certo|certinho|ok|posso (?:anotar|confirmar|fechar|mandar)(?: assim| o pedido)?|confirma|confirma o pedido|pode confirmar|ta certo|esta certo|e isso|e isso mesmo)$/.test(pergunta)) return fechar(c.pedido);
+    if (paga && !c.pedido.pagamento && /\bpix\b/.test(pergunta) && !/\b(borda|bebida|refrigerante|adicional|mais alguma|algo mais|nome|bairro|numero)\b/.test(pergunta)) return fechar({ ...c.pedido, pagamento: { pic: 'pix', 'cartao de credito': 'credito', 'cartao de debito': 'debito' }[paga] ?? paga });
+    return null;
+  }
+
+  /** Mensagem completa, que não costuma vir em pedaços: dá para esperar menos antes de responder. Depois de "oi" quase sempre vem mais. */
+  const completa = (c, cfg) => !!naHora(c, cfg) && !SO_OI.test(norm(c.msgs.at(-1).texto));
+
   // conversa: objeto de nova(); perguntar(turnos) -> objeto JSON do modelo.
   async function responder(c, cfg, perguntar) {
+    const pedido = c.pedido, mostrada = c.mostrada, r = await conversar(c, cfg, perguntar);
+    if (typeof r?.resumo === 'string') return; // o modelo já escreveu o resumo
+    const lista = p => validar(p, cfg).linhas.map(x => `${x.qtd}x ${x.nome}${x.obs ? ` (${x.obs})` : ''}`).join(', ');
+    const era = lista(pedido), ficou = lista(c.pedido), notas = c.notas ?? [];
+    if (mostrada && era && era !== ficou) notas.push(`Mudou o pedido depois de ver a comanda: antes era ${era}.`);
+    if (typeof r?.atencao === 'string' && r.atencao.trim() && !notas.includes(r.atencao.trim())) notas.push(r.atencao.trim());
+    c.notas = notas.slice(-6);
+    const p = c.pedido;
+    c.resumo = [ficou ? `Quer ${ficou}${p.tipo ? `, para ${p.tipo}` : ''}${p.pagamento ? `. Pagamento: ${PAG[p.pagamento]}` : ''}.` : 'Ainda sem pedido.', ...c.notas].join(' ');
+  }
+  async function conversar(c, cfg, perguntar) {
     const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + (m.tipo === 'pix' ? '(código Pix enviado pelo sistema)' : m.texto) }))];
     const ult = turnos.at(-1);
     turnos[turnos.length - 1] = { ...ult, content: ult.content + `\n\n[SISTEMA] Pedido até agora: ${JSON.stringify(c.pedido)}. Comanda já mostrada ao cliente: ${c.mostrada && c.mostrada === marca(c.pedido) ? 'sim' : 'não'}.` };
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
-    let r, p, v, erros;
+    const alergia = ALERGIA.test(norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')));
+    const novas = norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
+    // Só "sim" depois da comanda: a IA não pode mexer nas observações e fazer a comanda mudar.
+    const soSim = SO_SIM.test(novas) && !!c.mostrada && c.mostrada === marca(c.pedido);
+    let r, p = c.pedido, v, erros, semLado = false;
     for (let i = 0; i < 2; i++) {
-      c.uso.chamadas++; c.uso.enviados += turnos.reduce((a, t) => a + t.content.length, 0);
-      r = await perguntar(turnos);
-      c.uso.recebidos += JSON.stringify(r ?? '').length;
-      p = { ...vazio(), ...(r?.pedido ?? {}) };
+      r = i ? null : naHora(c, cfg);
+      if (!r) {
+        c.uso.chamadas++; c.uso.enviados += turnos.reduce((a, t) => a + t.content.length, 0);
+        r = await perguntar(turnos, i ? null : c.pedido);
+        c.uso.recebidos += JSON.stringify(r ?? '').length;
+      }
+      // O que não veio na resposta continua como estava.
+      p = { ...vazio(), ...structuredClone(c.pedido), ...(r?.pedido ?? {}) };
       if (!Array.isArray(p.itens)) p.itens = [];
+      // Campo vazio que a IA deixou de fora conta igual ao vazio escrito.
+      p.itens = p.itens.map(i => i && typeof i === 'object' ? { nome: '', categoria: '', tamanho: '', segundoSabor: '', borda: '', obs: '', ...i } : i);
+      mistoPeloNome(c, p); mistoSemRepetir(p); adicionalRepetido(p);
+      semLado = ladoEmDuvida(c, p, cfg); if (semLado) p.bairro = '';
+      if (soSim && marca(semObs(p)) === marca(semObs(c.pedido))) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
+      if (r?.clienteConfirmou === true && c.mostrada && c.mostrada === marca(c.pedido) && marca(semObs(p)) === marca(semObs(c.pedido)) && !obsPedida(novas, c.pedido, p)) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
       v = validar(p, cfg);
-      erros = [...v.erros];
+      erros = [...v.erros, ...adicionalNaObs(p, c), ...adicionalInventado(c, p)];
       if (typeof r?.resposta !== 'string' || !r.resposta.trim()) erros.push('Campo "resposta" vazio');
       for (const x of valoresEstranhos(r?.resposta ?? '', v, falasCliente)) erros.push(`O valor ${brl(x)} na resposta não existe no cardápio nem na conta. Use [[COMANDA]] para totais`);
       if (/br\.gov\.bcb|\b000201/i.test(r?.resposta ?? '')) erros.push('Não escreva código Pix: o sistema manda');
@@ -289,11 +472,33 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (codigo) c.msgs.push({ de: 'bot', tipo: 'pix', texto: codigo, hora: Date.now() });
       c.cobrado = codigo || '';
     };
+    if (alergia) { erros = []; r = { ...r, resposta: CUIDADO, atendente: 'O cliente falou de alergia ou restrição alimentar. Confira os ingredientes com ele.' }; }
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
     // Troco menor que o total é um engano comum do cliente: pergunta de novo em vez de chamar uma pessoa.
     if (!r?.atendente && erros.length === 1 && erros[0].startsWith('Troco para')) {
       c.pedido = { ...p, trocoPara: null }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
-      return dizer(`O total fica em *${brl(v.total)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
+      dizer(`O total fica em *${brl(v.total)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
+      return r;
+    }
+    // Pergunta fixa: a IA perguntava "é até a pista mesmo?" ou se despedia como se o pedido estivesse pronto.
+    if (semLado && !r?.atendente && !erros.length) {
+      const vezes = c.msgs.filter(m => m.de === 'bot' && m.texto?.includes(LADO)).length;
+      if (vezes >= 2) r = { ...r, resposta: CHAMAR, atendente: 'O cliente mora no Bôto e não disse se é antes ou depois da pista. A taxa muda.' };
+      else {
+        c.pedido = p; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
+        // Se ele perguntou outra coisa, a resposta vem antes, sem as frases sobre a pista ou sobre confirmar.
+        const resto = perguntou(c) ? semFrasesErradas(r.resposta, p).replace(/\[\[(?:COMANDA|TOTAL)\]\]/g, '\n').split(/(?<=[?!.])\s+|\n+/).filter(x => norm(x) && !/\bpista\b/.test(norm(x)) && !CONFIRMA.test(norm(x)) && !/\b(total|confirmar)\b/.test(norm(x))).join(' ').trim() : '';
+        dizer((resto ? resto + '\n\n' : '') + LADO);
+        return r;
+      }
+    }
+    const duvidas = r?.atendente || erros.length ? [] : mistosEmDuvida(c, p);
+    if (duvidas.length) {
+      const nomes = duvidas.flatMap(d => d.nomes), preco = i => brl(Object.values(i.precos)[0]);
+      c.duvidas = [...(c.duvidas ?? []), ...duvidas.map(d => d.s)];
+      c.pedido = { ...p, itens: p.itens.filter(i => !nomes.includes(norm(i?.nome))) }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
+      dizer(duvidas.map(d => `De ${d.s} tem dois: o *${d.simples.nome}*, sem carne, por ${preco(d.simples)}, e o *${d.x.nome}*, com carne, por ${preco(d.x)}.`).join('\n\n') + '\n\nQual você quer?');
+      return r;
     }
     if (r?.atendente || erros.length) {
       c.estado = 'atendente';
@@ -301,33 +506,42 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (!v.erros.length) c.pedido = p;
       // Valor não conferido nunca chega ao cliente.
       const limpo = !erros.length && !/\[\[(COMANDA|TOTAL)/.test(r.resposta);
-      return dizer(limpo ? r.resposta.trim() : CHAMAR);
+      // O cliente sempre fica sabendo que uma pessoa vem.
+      dizer(limpo ? (/\b(equipe|atendente|pessoa|algu[eé]m)\b/i.test(r.resposta) ? r.resposta.trim() : `${r.resposta.trim()}\n\n${CHAMAR}`) : CHAMAR);
+      return r;
     }
     // [[TOTAL]]: antes do bairro o total ainda não tem a entrega, e isso precisa ser dito.
     const valor = `*${brl(v.total)}*${p.tipo !== 'retirada' && !v.bairro ? ' mais a entrega' : ''}`;
     const antes = validar(c.pedido, cfg).total;
     r.resposta = r.resposta.replaceAll('[[TOTAL]]', v.linhas.length ? valor : '');
-    const jaVista = !!c.mostrada && c.mostrada === marca(p);
+    // Trocar o pagamento para o cartão antes do sim muda o total (taxa da máquina): a comanda aparece de novo.
+    const jaVista = !!c.mostrada && c.mostrada === marca(p) && (c.estado === 'conferir' || !c.pedido.pagamento || v.maquina === validar(c.pedido, cfg).maquina);
     const igual = c.estado === 'conferir' && JSON.stringify(c.pedido) === JSON.stringify(p); // já anotado, sem mudança
     c.pedido = p; c.motivo = '';
+    const duvida = jaVista && v.completo && perguntou(c);
     // Quem já recebeu a cobrança não recebe outra só por dizer "ok".
-    if (v.completo && r.clienteConfirmou === true && jaVista && !(igual && c.cobrado)) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg, c.cobrado)); return cobrar(); }
+    if (v.completo && r.clienteConfirmou === true && jaVista && !duvida && !(igual && c.cobrado)) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg, c.cobrado)); cobrar(); return r; }
     if (c.estado === 'conferir' && jaVista) {
-      const fala = norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
       dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim());
-      if (igual && c.cobrado && PEDE_PIX.test(fala) && !JA_PAGOU.test(fala)) cobrar(); // pediu o código de novo
-      return;
+      if (igual && c.cobrado && PEDE_PIX.test(novas) && !JA_PAGOU.test(novas)) cobrar(); // pediu o código de novo
+      return r;
     }
     c.estado = 'bot';
-    let texto = r.resposta.trim();
+    // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
+    let texto = semFrasesErradas(r.resposta, p).replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:?]+/g, '$1');
     if (v.mostravel) {
       if (!texto.includes('[[COMANDA]]') && !jaVista) texto += '\n\n[[COMANDA]]\n\n' + (v.completo ? 'Tudo certo?' : 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?');
       if (texto.includes('[[COMANDA]]')) c.mostrada = marca(p);
     }
+    // "Confere se tá certinho? [[COMANDA]] Tudo certo?": uma pergunta só basta.
+    if (/\b(confere|confirma|certo|certinho)\b[^?\n]*\?\s*\[\[COMANDA\]\]/i.test(texto)) texto = texto.replace(/(\[\[COMANDA\]\])\s*(?:est[áa] |t[áa] )?tudo cert(?:o|inho)\s*\?\s*$/i, '$1');
     // O pedido mudou de valor: o cliente sempre fica sabendo do novo total.
     if (v.linhas.length && v.total !== antes && !texto.includes('[[COMANDA]]') && !texto.includes(brl(v.total))) texto += `\n\nO total fica em ${valor}.`;
+    // Com o pedido aberto, o cliente sempre fica sabendo que falta o "sim".
+    if (duvida && !texto.includes('[[COMANDA]]') && !/\bconfirm|\btudo certo\b|\bcertinho\b/.test(norm(texto))) texto += '\n\nPosso confirmar o pedido?';
     const parcial = v.linhas.map(x => `${x.qtd}x ${x.nome}`).concat(v.linhas.length ? ['', `*Total:* ${valor}`] : []).join('\n');
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
+    return r;
   }
-  return { nova, validar, comanda, regras, responder, brl, PAG, chavePix, codigoPix };
+  return { nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix };
 })();

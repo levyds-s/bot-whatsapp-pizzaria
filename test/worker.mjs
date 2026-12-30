@@ -28,7 +28,7 @@ async function montar(vars = {}) {
       if (u.hostname === 'midia.test') { assert.equal(req.headers.get('authorization'), 'Bearer w'); return new Response('ogg'); }
       if (req.method === 'GET') return t.audioFalha ? new Response('', { status: 404 }) : Response.json({ url: 'https://midia.test/a', file_size: 3 });
       const m = await req.json();
-      if (m.status === 'read') return Response.json({ success: true });
+      if (m.status === 'read') { if (t.lida) await espera(t.lida); t.lidaEm = Date.now(); return Response.json({ success: true }); }
       if (t.metaRecusa) return Response.json({ error: { code: 131047 } }, { status: 400 });
       if (t.metaFalha-- > 0) return Response.json({ error: { code: 1 } }, { status: 500 });
       t.saiu.push(m); return Response.json({});
@@ -52,7 +52,7 @@ async function montar(vars = {}) {
 const pedido = o => ({ tipo: 'entrega', cliente: '', endereco: 'Rua 9, 120', referencia: '', bairro: 'Residencial Raquel de Queiroz', pagamento: 'pix', trocoPara: null, itens: [{ nome: 'Calabresa', categoria: 'Pizzas', tamanho: 'G', segundoSabor: '', borda: '', qtd: 1, obs: '' }], obs: '', ...o });
 const R = (o = {}) => ({ resposta: 'Anotei!', pedido: pedido(), clienteConfirmou: false, atendente: null, resumo: 'Quer uma calabresa G.', ...o });
 const audio = { type: 'audio', audio: { id: 'a1' } };
-async function fechar(t) { t.respostas.push(R(), R({ clienteConfirmou: true })); await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 32,00'), 'comanda'); await t.meta('sim'); }
+async function fechar(t) { t.respostas.push(R()); await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 32,00'), 'comanda'); await t.meta('sim'); }
 
 const testes = {
   'entrada: assinatura, verificação, número da loja e chave da comanda': async t => {
@@ -62,9 +62,13 @@ const testes = {
     assert.equal((await t.meta('oi', { numero: '999' })).status, 200);
     await espera(700); assert.equal(t.claude.length, 0); assert.equal(t.saiu.length, 0);
   },
+  'mensagem simples não espera a pausa inteira nem usa a IA': [{ JUNTAR_MS: '6000' }, async t => {
+    const t0 = Date.now(); await t.meta('manda o cardápio'); await ate(() => t.saiu.some(m => m.type === 'image'), 'fotos', 5000);
+    assert(Date.now() - t0 < 5000); assert.equal(t.claude.length, 0);
+  }],
   'junta mensagens seguidas, descarta repetidas e pede no formato certo': async t => {
     t.respostas.push(R({ resposta: 'Boa noite!', pedido: pedido({ itens: [], endereco: '', bairro: '', tipo: null, pagamento: null }) }));
-    await t.meta('oi', { id: 'x' }); await t.meta('oi', { id: 'x' }); await t.meta('boa noite');
+    await t.meta('quero pedir', { id: 'x' }); await t.meta('quero pedir', { id: 'x' }); await t.meta('boa noite');
     await ate(() => t.disse('Boa noite!'), 'resposta');
     assert.equal(t.claude.length, 1); assert.equal(t.saiu[0].to, PARA);
     const c = t.claude[0];
@@ -110,7 +114,7 @@ const testes = {
     await t.pc([{ id: p.id, status: 422, corpo: { erros: ['Item fora do cardápio'] } }]);
     await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa'); await ate(() => t.disse('Item fora do cardápio'), 'motivo'); assert(!t.disse('pedido anotado'));
     const n = t.claude.length; await t.meta('oi?'); await espera(700); assert.equal(t.claude.length, n);
-    t.respostas.push(R({ resposta: 'Oi de novo', pedido: pedido({ itens: [] }) })); await t.meta('#nova'); await ate(() => t.disse('Conversa nova'), 'nova'); await t.meta('oi'); await ate(() => t.disse('Oi de novo'), 'recomeço');
+    t.respostas.push(R({ resposta: 'Oi de novo', pedido: pedido({ itens: [] }) })); await t.meta('#nova'); await ate(() => t.disse('Conversa nova'), 'nova'); await t.meta('quero pedir'); await ate(() => t.disse('Oi de novo'), 'recomeço');
   },
   'mudar o pagamento depois de anotado atualiza a comanda': async t => {
     await fechar(t); const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => t.disse('pedido anotado'), 'anotado');
@@ -124,18 +128,18 @@ const testes = {
     await ate(() => t.disse('NOVA'), 'nova'); assert(!t.disse('VELHA'));
   },
   'cardápio sai em fotos que existem': async t => {
-    t.respostas.push(R({ resposta: 'Segue! [[CARDAPIO]]', pedido: pedido({ itens: [] }) })); await t.meta('cardápio');
+    t.respostas.push(R({ resposta: 'Segue! [[CARDAPIO]]', pedido: pedido({ itens: [] }) })); await t.meta('me manda as fotos do cardápio');
     await ate(() => t.saiu.filter(m => m.type === 'image').length === 5, 'fotos');
     for (const m of t.saiu.filter(x => x.type === 'image')) assert(fs.existsSync('public' + new URL(m.image.link).pathname));
   },
   'falha passageira do Claude e da Meta é tentada de novo': async t => {
     t.respostas.push({ http: 529 }, { stop: 'schema_enforcement_failed' }, R({ resposta: 'Voltei' })); t.metaFalha = 1;
-    await t.meta('oi'); await ate(() => t.disse('Voltei'), 'resposta', 25000); assert.equal(t.saiu.filter(m => m.text?.body.includes('Voltei')).length, 1);
+    await t.meta('quero pedir'); await ate(() => t.disse('Voltei'), 'resposta', 25000); assert.equal(t.saiu.filter(m => m.text?.body.includes('Voltei')).length, 1);
   },
-  'chave recusada chama uma pessoa na hora': async t => { t.respostas.push({ http: 401 }); await t.meta('oi'); await ate(() => t.disse('Vou chamar'), 'pessoa'); await ate(() => t.disse('(401)'), 'motivo'); assert.equal(t.claude.length, 1); },
+  'chave recusada chama uma pessoa na hora': async t => { t.respostas.push({ http: 401 }); await t.meta('quero pedir'); await ate(() => t.disse('Vou chamar'), 'pessoa'); await ate(() => t.disse('(401)'), 'motivo'); assert.equal(t.claude.length, 1); },
   'cadastro da comanda chega ao bot': async t => {
     t.respostas.push(R({ resposta: 'Um', pedido: pedido({ itens: [] }) }), R({ resposta: 'Dois', pedido: pedido({ itens: [] }) }));
-    await t.meta('oi'); const q = await t.pega('/bot/cliente'); assert.equal(q.caminho, '/bot/cliente?telefone=' + PARA);
+    await t.meta('quero pedir'); const q = await t.pega('/bot/cliente'); assert.equal(q.caminho, '/bot/cliente?telefone=' + PARA);
     await t.pc([{ id: q.id, status: 200, corpo: { endereco: 'Rua 7, 33', referencia: '', bairro: 'Centro' } }]);
     await ate(() => t.disse('Um'), 'um'); await t.meta('quero pizza'); await ate(() => t.disse('Dois'), 'dois');
     assert(t.claude[1].system[1].text.includes('Rua 7, 33, bairro Centro')); assert(!t.claude[1].system[0].text.includes('Rua 7'));
@@ -188,7 +192,7 @@ const testes = {
   'app: configurações da casa valem na próxima mensagem': async t => {
     const casa = { falta: 'coxinha', taxaCartao: 250, pix: 'loja@pix', horario: 'todo dia das 17h às 23h', tempo: 'até 40 minutos', extra: 'Hoje tem música ao vivo.', dia: 'terça-feira', hora: '17:30' };
     await t.app({ casa }); t.respostas.push(R({ pedido: pedido({ pagamento: 'cartao' }) }));
-    await t.meta('oi'); await t.mandar('cadastro', 'Rua 5, 10'); await ate(() => t.disse('Total: R$ 34,50'), 'taxa do app');
+    await t.meta('quero pedir'); await t.mandar('cadastro', 'Rua 5, 10'); await ate(() => t.disse('Total: R$ 34,50'), 'taxa do app');
     const regras = t.claude[0].system.map(s => s.text).join('\n');
     for (const x of ['Acabou hoje: coxinha', 'todo dia das 17h às 23h', 'até 40 minutos', 'música ao vivo', 'terça-feira, 17:30. Compare com o horário', 'Rua 5, 10']) assert(regras.includes(x), x);
     t.respostas.push(R(), R({ clienteConfirmou: true }), R({ clienteConfirmou: true })); await t.meta('no pix'); await espera(900); await t.meta('sim');
@@ -237,10 +241,57 @@ const testes = {
     assert.equal(t.claude.length, 0);
     ws.close();
   }],
-  'IA local desligada: tenta de novo e chama uma pessoa': [{ IA_KEY: 'i' }, async t => {
-    await t.meta('oi'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000);
-    assert.equal((await t.conversa()).motivo, 'A IA local está desligada.'); assert.equal(t.claude.length, 0);
+  'IA local com resposta curta: só o que mudou, e o resto do pedido continua': [{ IA_KEY: 'i', RESPOSTA_CURTA: 'sim' }, async t => {
+    const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket, perguntas = []; ws.accept();
+    const curtas = [{ pedido: pedido({ itens: [{ nome: 'Calabresa', categoria: 'Pizzas', tamanho: 'G', qtd: 1 }] }), resposta: 'Anotei!' }, { pedido: { pagamento: 'cartao' }, resposta: 'Troquei!', atencao: 'Está com pressa.' }, { pedido: {}, clienteConfirmou: true, resposta: 'Certo!' }];
+    ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); ws.send(JSON.stringify({ id: p.id, ms: 1, texto: JSON.stringify({ clienteConfirmou: false, atendente: null, cardapio: '', ...curtas[perguntas.push(p) - 1] }) })); });
+    await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 32,00'), 'comanda');
+    assert(!perguntas[0].fixas.includes('"resumo"')); assert(perguntas[0].formato.properties.pedido.required.includes('itens'));
+    await t.meta('melhor no cartão, e estou com pressa'); await ate(() => t.disse('R$ 33,00'), 'total novo');
+    assert.deepEqual(perguntas[1].formato.properties.pedido.required, []);
+    await t.meta('sim'); const { corpo } = await t.pega('/bot/pedido');
+    assert.equal(corpo.total, 3300); assert.equal(corpo.pedido.endereco, 'Rua 9, 120');
+    assert(corpo.resumo.includes('1x Pizza Calabresa (G)')); assert(corpo.resumo.includes('Está com pressa.'));
+    ws.close();
   }],
+  'IA local: mensagem nova cancela a pergunta antiga, e uma ponte antiga não recebe o cancelamento': [{ IA_KEY: 'i' }, async t => {
+    for (const nova of [false, true]) {
+      const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket, veio = []; ws.accept();
+      ws.addEventListener('message', ({ data }) => veio.push(JSON.parse(data)));
+      if (nova) ws.send(JSON.stringify({ aceita: 'cancelar' }));
+      t.saiu.length = 0; await t.meta('#nova'); await t.meta('uma calabresa G');
+      const velha = await ate(() => veio.find(p => p.mensagens), 'primeira pergunta');
+      await t.meta('com muito queijo'); // a primeira nunca é respondida
+      const outra = await ate(() => veio.find(p => p.mensagens && p.id !== velha.id), 'segunda pergunta', 3000);
+      assert.deepEqual(veio.filter(p => p.cancela).map(p => p.cancela), nova ? [velha.id] : []);
+      assert(JSON.stringify(outra.mensagens).includes('queijo'));
+      ws.send(JSON.stringify({ id: outra.id, texto: JSON.stringify(R()) })); await ate(() => t.disse('Total: R$ 32,00'), 'comanda');
+      ws.close(); await espera(100);
+    }
+  }],
+  '"digitando..." não segura a IA e nunca sai depois da resposta': async t => {
+    t.lida = 1500; t.respostas.push(R({ resposta: 'Anotei!' })); const t0 = Date.now(); await t.meta('uma calabresa G');
+    await ate(() => t.claude.length === 1, 'pergunta à IA'); assert(Date.now() - t0 < 1400); assert.equal(t.saiu.length, 0);
+    await ate(() => t.disse('Anotei!'), 'resposta'); assert(t.lidaEm);
+  },
+  'IA local desligada: tenta de novo e chama uma pessoa': [{ IA_KEY: 'i' }, async t => {
+    await t.meta('quero pedir'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000);
+    await ate(async () => (await t.conversa()).motivo === 'A IA local está desligada.', 'motivo no app'); // a cópia para o app sai logo depois do envio
+    assert.equal(t.claude.length, 0);
+  }],
+  'avisa o computador da loja na hora, só com a chave e sem dados': async t => {
+    const ligar = chave => t.mf.dispatchFetch('https://bot.test/comanda/avisos', { headers: { upgrade: 'websocket', authorization: 'Bearer ' + chave } });
+    assert.equal((await ligar('x')).status, 401);
+    assert.equal((await t.mf.dispatchFetch('https://bot.test/comanda/avisos', { headers: { authorization: 'Bearer c' } })).status, 426);
+    const ws = (await ligar('c')).webSocket, avisos = []; ws.accept(); ws.addEventListener('message', e => avisos.push(e.data));
+    await fechar(t);
+    const p = await ate(async () => { const n = avisos.length; await espera(30); return n && (await t.pc()).find(x => x.caminho === '/bot/pedido'); }, 'pedido avisado');
+    assert.deepEqual([...new Set(avisos)], ['novo']);
+    // A comanda conta a situação sem o bot perguntar.
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir' } }, { id: 'situacao:' + p.corpo.pedidoId, status: 200, corpo: { estado: 'confirmado' } }]);
+    await ate(() => t.disse('Pedido confirmado'), 'confirmado');
+    ws.close(); await espera(100); await t.meta('oi'); await ate(async () => (await t.app()).conversas.lista.length, 'segue sem a ligação');
+  },
   'sem IA nenhuma, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
 };

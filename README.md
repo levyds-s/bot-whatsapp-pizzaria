@@ -38,7 +38,7 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 
 ## Ajustes
 
-Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` (como Secret) e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
+Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS`, `MODELO` e `RESPOSTA_CURTA` (`nao` volta à resposta inteira da IA local). Opcionais, no painel: `CHAVE_PIX` (como Secret) e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
 
 **Cobrança no Pix:** depois que o cliente confirma e a loja recebe o pedido, o bot manda o Pix copia e cola com o valor total, sozinho em uma mensagem. O valor vem da conta do código, nunca da IA. Se o pedido mudar, vai um código novo. A chave é a do app ou `CHAVE_PIX`; se ela não for um CPF, CNPJ, celular, e-mail ou chave aleatória válidos, o bot manda só a chave escrita. Um número de 11 dígitos que serve para CPF e celular também cai nesse caso: escreva `+55...` ou `000.000.000-00`. `PIX_NOME` e `PIX_CIDADE` (Secrets opcionais) trocam o nome e a cidade escritos no código. O bot não sabe se o dinheiro caiu: o atendente confere.
 
@@ -46,7 +46,7 @@ Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a c
 
 ## IA local (sem custo)
 
-`local/ponte.mjs` roda no computador com a placa de vídeo, ao lado do llama.cpp, e liga para `/ia` do bot (`src/ia-local.js`). Nenhuma porta é aberta no computador. Se ele estiver desligado, o bot tenta por uns segundos e chama uma pessoa. `local/pagina.mjs` abre em `http://127.0.0.1:8082` a página de ensaio respondida por essa IA, sem WhatsApp. `local/roteiro.mjs` faz os pedidos de teste direto no modelo. Os exemplos das conversas ficam só no computador, fora deste repositório.
+`local/ponte.mjs` roda no computador com a placa de vídeo, ao lado do llama.cpp, e liga para `/ia` do bot (`src/ia-local.js`). Nenhuma porta é aberta no computador. No sirius, o servidor usa `-c 24576 -np 3 --no-kv-unified -ngl 99 --jinja --cache-ram 0 --load-mode none --ctx-checkpoints 4 --spec-type ngram-mod --spec-ngram-mod-n-match 8 --spec-ngram-mod-n-min 4 --spec-ngram-mod-n-max 32`, e a ponte abre com `--paralelo 3`. Se ele estiver desligado, o bot tenta por uns segundos e chama uma pessoa. Depois de cada resposta, a ponte relê as regras na vaga que ficou livre: sem isso, uma conversa longa faz o servidor esquecê-las, e o cliente seguinte espera uns 18 s. Se o cliente escreve de novo enquanto a IA pensa, o bot cancela a pergunta antiga e a vaga fica livre. Aumentar `--ctx-checkpoints` não resolve e gasta a RAM. `local/pagina.mjs` abre em `http://127.0.0.1:8082` a página de ensaio respondida por essa IA, sem WhatsApp; em `/varios`, ela manda mensagens em até 10 chats ao mesmo tempo e mostra o tempo de cada um. `local/roteiro.mjs` faz os pedidos de teste direto no modelo. Os exemplos das conversas ficam só no computador, fora deste repositório.
 
 ## Testes
 

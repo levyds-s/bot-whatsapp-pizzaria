@@ -1,4 +1,5 @@
-// Fila de tarefas da comanda. O computador da loja busca aqui a cada 5 segundos.
+// Fila de tarefas da comanda. O computador da loja busca aqui a cada 5 segundos, e na hora
+// quando recebe um aviso pela ligação que ele deixa aberta (WebSocket). O aviso não leva dados.
 import { DurableObject } from 'cloudflare:workers';
 import { lerCardapio } from './cardapio-app.js';
 
@@ -13,10 +14,26 @@ export class Fila extends DurableObject {
   seq = null;            // número da última mudança em uma conversa
   pedirCardapio = 0;     // quando pedir o cardápio de novo ao computador da loja
 
+  /** O computador da loja liga aqui. Parado, o objeto hiberna e a ligação continua aberta. */
+  async fetch() {
+    const { 0: fora, 1: dentro } = new WebSocketPair();
+    this.ctx.acceptWebSocket(dentro);
+    return new Response(null, { status: 101, webSocket: fora });
+  }
+  webSocketMessage() {} // o computador só escuta
+  webSocketClose() {}
+  webSocketError() {}
+
+  /** Há novidade: o computador busca agora. Se o aviso se perder, vale a busca de 5 segundos. */
+  #avisar() {
+    for (const ws of this.ctx.getWebSockets()) try { ws.send('novo'); } catch {}
+  }
+
   /** tarefa: { id, tipo, conversa, metodo, caminho, corpo }. O mesmo id substitui a anterior. */
   async enfileirar(tarefa) {
     this.entregues.delete(tarefa.id);
     await this.ctx.storage.put('t:' + tarefa.id, { ...tarefa, em: Date.now() });
+    this.#avisar();
   }
 
   /** Tira da fila um pedido que o computador nunca buscou. */
@@ -43,6 +60,7 @@ export class Fila extends DurableObject {
     await this.#seq();
     const seq = ++this.seq;
     await st.put({ ['c:' + v.nome]: { ...v, seq }, seq });
+    this.#avisar();
   }
 
   async #conversasDesde(desde) {

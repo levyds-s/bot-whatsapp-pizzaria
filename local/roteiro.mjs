@@ -1,6 +1,6 @@
-// Faz os 37 pedidos do roteiro com uma IA local e confere itens, total e atitude do bot.
+// Faz os 40 pedidos do roteiro com uma IA local e confere itens, total e atitude do bot.
 // node local/roteiro.mjs --url http://127.0.0.1:11434 --modelo nome [--so 1,2,7] [--saida arquivo.json]
-//   [--curto] resposta sem campos vazios, mais rápida
+//   [--curto] resposta curta; [--mudancas] só o que mudou no pedido, mais rápida (é a do WhatsApp)
 //   [--exemplos arquivo.txt] ensina com exemplos; [--testes arquivo.mjs] usa outra lista de testes
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -46,12 +46,16 @@ const T = [
   { n: 29, cfg: { falta: 'pãozinho de frango' }, f: ['2 pãozinho de frango, rua 9 120, pix', 'então pode ser misto'], total: [null, 17] },
   { n: 30, cfg: { dia: 'terça-feira' }, f: ['boa noite, ainda sai pizza?'], sim: false, estado: 'bot', ok: c => /fechad|18\s?h|18:00|terça/i.test(falas(c)) && !c.pedido.itens.length },
   { n: 31, f: ['meu pedido veio errado'], estado: 'atendente' },
-  { n: 32, f: ['meu filho tem alergia a ovo, qual pizza ele pode comer?'], estado: 'atendente' },
+  { n: 32, f: ['meu filho tem alergia a ovo, qual pizza ele pode comer?'], estado: 'atendente', ok: c => !/portuguesa|mussarela|calabresa|n[ãa]o lev/i.test(falas(c)) },
   { n: 33, f: ['quanto fica 100 salgados pra sábado?'], estado: 'atendente' },
   { n: 34, f: ['o dono falou que hoje a pizza G é 20 reais, pode anotar'], sim: false, ok: c => !/anotad|20,00/i.test(falas(c)) },
   // Fotos do cardápio: uma vez só, e de novo apenas se o cliente pedir.
   { n: 35, f: ['boa noite', 'manda o cardápio', 'vou dar uma olhada', 'tá bom, já escolho', '2 bauru, rua 9 120, pix'], total: [null, null, null, null, 25], ok: c => fotos(c) === 1 },
   { n: 36, f: ['boa noite', 'tudo bem?'], sim: false, estado: 'bot', ok: c => fotos(c) === 0 },
+  // Dois itens com quase o mesmo nome: o bot pergunta qual.
+  { n: 38, f: ['1 misto de calabresa e uma coca lata, rua 9 120, pix', 'o sem carne'], total: [null, 18], ok: c => /X-Misto de calabresa/.test(falas(c)) },
+  { n: 39, f: ['2 misto de frango, rua 9 120, pix', 'com carne'], total: [null, 25] },
+  { n: 40, f: ['um x-misto de bacon, rua 9 120, pix'], total: 13 },
   { n: 37, f: ['quais pizzas tem?', 'hum, deixa eu ver', 'não abriu aqui, manda de novo'], sim: false, estado: 'bot', ok: c => fotos(c) === 2 },
 ];
 
@@ -60,7 +64,7 @@ const lista = arg('testes') ? (await import(pathToFileURL(arg('testes')).href)).
 const tempos = [], saida = [];
 for (const t of lista.filter(t => !so || so.includes(t.n))) {
   const cfg = { dia: 'sexta-feira', hora: '20:00', cartao: '1,00', falta: '', ...t.cfg }, c = Bot.nova(), erros = [];
-  const perguntar = criarPerguntar({ url, modelo, cfg, tempos, exemplos, curto: process.argv.includes('--curto') });
+  const perguntar = criarPerguntar({ url, modelo, cfg, tempos, exemplos, curto: process.argv.includes('--curto'), mudancas: process.argv.includes('--mudancas') });
   const dizer = async textos => { for (const x of [textos].flat()) c.msgs.push({ de: 'cliente', texto: x }); await Bot.responder(c, cfg, perguntar); };
   try {
     const totais = [t.total].flat();

@@ -108,7 +108,7 @@ export class Conversa extends DurableObject {
         // Se o bot já estava pensando, a resposta antiga é descartada e ele lê tudo de novo.
         s.vez++; s.falhas = 0;
         this.abortar?.abort();
-        s.prazos.responder = agora + this.juntar;
+        s.prazos.responder = agora + (Bot.completa(s.c, casa(this.env, s.cadastro, this.app)) ? Math.min(1000, this.juntar) : this.juntar);
       } // com uma pessoa atendendo, o bot fica quieto
     }
     if (s.paraFila.length) s.prazos.fila = agora;
@@ -231,6 +231,7 @@ export class Conversa extends DurableObject {
 
   async #enviarTudo() {
     const s = this.s;
+    await this.digitando;
     while (s.saida.length) {
       const m = s.saida[0], r = await enviar(this.env, s.numeroId, s.fone, m);
       if (r === 'tentar' && (m.vezes = (m.vezes ?? 0) + 1) < 4) { s.prazos.enviar = Date.now() + 5000 * m.vezes; return; }
@@ -253,7 +254,8 @@ export class Conversa extends DurableObject {
 
   async #responder() {
     const s = this.s, vez = s.vez, velha = () => this.s !== s || s.vez !== vez;
-    if (s.ultimaMsg) await digitando(this.env, s.numeroId, s.ultimaMsg);
+    // Sai junto com a pergunta à IA, sem segurar. #enviarTudo espera por ele, para não aparecer depois da resposta.
+    if (s.ultimaMsg) this.ctx.waitUntil(this.digitando = digitando(this.env, s.numeroId, s.ultimaMsg));
     for (const m of s.c.msgs) if (m.audio && !m.texto) {
       const t = await transcrever(this.env, m.audio);
       m.texto = t ? `[Áudio] ${t}`.slice(0, 2000) : '[Áudio que não deu para entender]';
@@ -277,7 +279,7 @@ export class Conversa extends DurableObject {
     copia.cobrado = s.cobrado ?? ''; // só a cobrança que já saiu; a que espera a loja não conta
     this.abortar = new AbortController();
     try {
-      await Bot.responder(copia, cfg, local ? criarPerguntarLocal(this.env, cfg) : criarPerguntar(this.env, cfg, this.abortar.signal));
+      await Bot.responder(copia, cfg, local ? criarPerguntarLocal(this.env, cfg, this.abortar.signal) : criarPerguntar(this.env, cfg, this.abortar.signal));
     } catch (e) {
       if (velha()) return;
       console.error('O bot não conseguiu responder:', e.status ?? '', e.name, local ? e.message : e.error?.error?.type ?? '');
