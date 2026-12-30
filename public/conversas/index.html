@@ -8,7 +8,7 @@
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Conversas">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="icone-180.png">
 <link rel="icon" href="icone-192.png">
 <link rel="manifest" href="app.webmanifest">
@@ -33,10 +33,14 @@
       <button id="sair" type="button">Sair</button>
     </header>
     <p id="contagem" class="barra"></p>
-    <div class="campo"><input id="busca" type="search" placeholder="buscar nome ou mensagem" aria-label="Buscar por nome, telefone ou mensagem" autocomplete="off" autocapitalize="none"></div>
+    <div class="campo"><input id="busca" type="search" placeholder="buscar em todas as conversas" aria-label="Buscar por nome, telefone ou mensagem" autocomplete="off" autocapitalize="none"></div>
     <p class="aviso" role="status" hidden></p>
-    <ul id="lista"></ul>
-    <p id="vazia" hidden></p>
+    <div id="rolagem">
+      <ul id="lista"></ul>
+      <p id="vazia" hidden></p>
+      <button id="mais" type="button" hidden>Ver mais antigas</button>
+      <p id="cheio" hidden>O espaço para guardar fotos e áudios está acabando.</p>
+    </div>
   </section>
   <main id="painel-conversa" aria-label="Conversa">
     <div id="escolha"><img src="fatia.svg" alt="" width="84" height="84"><p>Escolha uma conversa para ler.</p></div>
@@ -45,6 +49,7 @@
         <button id="voltar" type="button" aria-label="Voltar para a lista"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div><h2 id="titulo"></h2><p id="fone"></p></div>
         <button id="devolver" type="button" hidden>Devolver ao bot</button>
+        <button id="apagar" type="button" aria-label="Apagar as conversas deste cliente"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </header>
       <p class="aviso" role="status" hidden></p>
       <div id="msgs" tabindex="0" aria-label="Mensagens"></div>
@@ -53,15 +58,22 @@
         <p id="motivo" hidden></p>
         <button id="estado" class="barra" type="button" aria-controls="pedido"></button>
         <p id="falha" role="alert" hidden></p>
+        <p id="encerrada" hidden>Conversa encerrada. Se o cliente escrever de novo, dá para responder por aqui.</p>
         <button id="assumir" type="button" hidden>Assumir para responder</button>
         <form id="responder" hidden>
-          <div class="campo"><textarea id="texto" rows="1" maxlength="4000" placeholder="responder o cliente" aria-label="Resposta para o cliente"></textarea></div>
+          <div class="campo"><div id="cresce"><textarea id="texto" rows="1" maxlength="4000" placeholder="responder o cliente" aria-label="Resposta para o cliente"></textarea></div></div>
           <button aria-label="Enviar"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </form>
       </div>
     </div>
   </main>
 </div>
+<dialog id="confirmar" aria-labelledby="pergunta">
+  <h2 id="pergunta"></h2>
+  <p>As mensagens, as fotos e os áudios deste cliente somem daqui para sempre. No WhatsApp e na comanda nada muda.</p>
+  <p id="recusa" role="alert" hidden></p>
+  <div><button id="desistir" type="button">Cancelar</button><button id="apagar-mesmo" type="button">Apagar tudo</button></div>
+</dialog>
 <script src="app.js" type="module"></script>
 </body>
 </html>

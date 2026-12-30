@@ -8,7 +8,7 @@ export function lerMensagem(m) {
   const midia = x => (x?.id ? { midia: { id: x.id, tipo: String(x.mime_type ?? '').split(';')[0] } } : {});
   switch (m.type) {
     case 'text': return m.text?.body?.trim() ? { texto: limpo(m.text.body) } : null;
-    case 'audio': return m.audio?.id ? { audio: m.audio.id, texto: '' } : null;
+    case 'audio': return m.audio?.id ? { audio: m.audio.id, tipoAudio: String(m.audio.mime_type ?? 'audio/ogg').split(';')[0], texto: '' } : null;
     case 'image': return { texto: '[Imagem]' + legenda(m.image?.caption), ...midia(m.image) };
     case 'document': return { texto: '[Documento]' + legenda(m.document?.caption), ...midia(m.document) };
     case 'video': return { texto: '[Vídeo, que você não vê]' + legenda(m.video?.caption) };
