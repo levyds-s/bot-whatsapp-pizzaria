@@ -61,6 +61,9 @@ await t('mensagem simples responde na hora, sem a IA',async()=>{
   for(const x of ['oi quero uma calabresa g','cardápio de pizzas','quanto é a calabresa?','quanto é a calabresa g e o bauru','quanto é a entrega?','quanto é a pizza','boa noite, tem pastel?','manda o cardápio e 2 bauru','sim','pix'])assert(await usa(conv(x))>0,x);
   assert(await usa(conv('oi'),{hora:'15:00',dia:'sexta-feira'})>0);assert(await usa(conv('quanto é o bauru?'),{falta:'bauru'})>0);
   const o=conv('oi');await usa(o);o.msgs.push({de:'cliente',texto:'oi'});assert(await usa(o)>0)});
+await t('misto-bacon é o sem carne, mesmo que a IA erre',async()=>{
+  const X='X-Misto de bacon',S='Misto-bacon';for(const [fala,vem,fica] of [['um misto-bacon e um pepsi',X,S],['2 misto bacon',X,S],['um x-misto bacon',X,X],['um misto bacon com carne',X,X],['um misto bacon de 12 reais',X,X],['um pastel misto bacon',X,X],['um misto-bacon',S,S]]){
+    const c=conv(fala);await responder(c,{},fila(R({pedido:P({itens:[{nome:vem,qtd:1}]})})));assert.equal(c.pedido.itens[0].nome,fica,fala);assert(c.msgs.at(-1).texto.includes('Total'),fala)}});
 await t('espera menos só quando a mensagem está completa',()=>{
   assert.deepEqual(['cardápio','quanto é o bauru?','oi','boa noite','uma calabresa g'].map(x=>Bot.completa(conv(x),{})),[true,true,false,false,false]);assert.equal(Bot.completa({...nova(),msgs:[{de:'cliente',audio:'a'}]},{}),false)});
 await t('sim na hora só fecha logo depois da comanda',async()=>{

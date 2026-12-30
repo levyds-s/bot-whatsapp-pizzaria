@@ -35,6 +35,19 @@ globalThis.Bot = (() => {
       return falou && !jaDisse && p.itens.some(i => nomes.includes(norm(i?.nome))) ? [{ s, simples, x, nomes }] : [];
     });
   }
+  // "Misto-bacon" é o nome exato do sem carne. Se a IA anotou o X-Misto de bacon, troca de volta.
+  function mistoPeloNome(c, p) {
+    const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), fala = norm(c.msgs.slice(fim + 1).map(m => m.texto).join(' '));
+    const achar = nome => CARDAPIO.itens.find(i => i.categoria === 'Sanduíches' && norm(i.nome) === nome);
+    for (const s of ['calabresa', 'frango', 'bacon']) {
+      const simples = achar(`misto ${s}`), x = achar(`x misto de ${s}`);
+      if (!simples || !x) continue;
+      const e = (i, item) => norm(i?.nome) === norm(item.nome), falou = [...fala.matchAll(new RegExp(`(\\w+ )?\\bmistos? ${s}\\b`, 'g'))];
+      if (!falou.length || falou.some(m => /^(x|pastel|pasteis|pao|paes|paozinho|paezinhos|pizza|residencial) $/.test(m[1] ?? '')) || new RegExp(`\\bx mistos?\\b|\\bcom carne(?! de sol)|\\b${Object.values(x.precos)[0] / 100} (?:reais|real|conto)`).test(fala)) continue;
+      if (c.pedido.itens.some(i => e(i, x)) || p.itens.some(i => e(i, simples))) continue; // já tinha um X, ou pediu os dois
+      p.itens = p.itens.map(i => e(i, x) ? { ...i, nome: simples.nome } : i);
+    }
+  }
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -284,6 +297,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       }
       p = { ...vazio(), ...(r?.pedido ?? {}) };
       if (!Array.isArray(p.itens)) p.itens = [];
+      mistoPeloNome(c, p);
       v = validar(p, cfg);
       erros = [...v.erros];
       if (typeof r?.resposta !== 'string' || !r.resposta.trim()) erros.push('Campo "resposta" vazio');
