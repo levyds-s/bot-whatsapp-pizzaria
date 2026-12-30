@@ -8,7 +8,7 @@ import { casa, criarPerguntar, erroFixo } from './claude.js';
 import { criarPerguntarLocal, DESLIGADA } from './ia-local.js';
 
 const NOVA_APOS = 6 * 3600_000;     // sem mensagens por 6 h, começa outra conversa
-const APAGAR_APOS = 24 * 3600_000;  // os dados do cliente saem daqui depois de 1 dia
+const APAGAR_APOS = 24 * 3600_000;  // a conversa sai daqui depois de 1 dia e fica só no histórico (historico.js)
 const DESISTIR_APOS = 60 * 60_000;
 const MAX_MENSAGENS = 120;
 const FOTO = { pizzas: 5, paes: 2, pasteis: 3, sanduiches: 6, bebidas: 4 };
@@ -17,6 +17,8 @@ const CHAMAR = 'Vou chamar uma pessoa da equipe para ver isso com você, tá cer
 const SEM_LOJA = 'Seu pedido está montado, mas a loja ainda não me respondeu.\n\nAssim que ela receber, eu te aviso por aqui, viu?';
 const SEM_PEDIDO = 'Desculpa, não consegui passar seu pedido para a loja, então ele *não foi feito*.\n\nSe ainda quiser, me chama de novo daqui a pouco.';
 const RECUSADO = 'A equipe não conseguiu aceitar seu pedido agora.\n\nUma pessoa vai falar com você por aqui.';
+// O app da comanda exige uma forma de pagamento. Quem paga na retirada vai como dinheiro (sem taxa), com o aviso na observação.
+const paraComanda = p => p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { ...p, ...(!p.pagamento && { pagamento: 'dinheiro', trocoPara: null }), obs: ['PAGA NA RETIRADA' + (p.pagamento ? '' : ', forma a combinar'), p.obs].filter(Boolean).join('. ') };
 const CONFIRMADO = p => `Pedido confirmado, já estamos preparando! 🍕\n\nA gente avisa quando ${p.tipo === 'retirada' ? 'estiver pronto' : 'sair para entrega'}.`;
 
 export class Conversa extends DurableObject {
@@ -31,7 +33,7 @@ export class Conversa extends DurableObject {
   }
 
   #nova(base) {
-    return { ...base, c: Bot.nova(), pedidoId: crypto.randomUUID(), cadastro: '', enviado: '', retida: null, paraFila: [], prazos: {}, saida: [], falhas: 0, vez: (this.s?.vez ?? 0) + 1, vistos: this.s?.vistos ?? [], respondido: 0, fechado: '', feitos: this.s?.feitos ?? [], n: this.s?.n ?? 0 };
+    return { ...base, hid: crypto.randomUUID(), c: Bot.nova(), pedidoId: crypto.randomUUID(), cadastro: '', enviado: '', retida: null, paraFila: [], prazos: {}, saida: [], falhas: 0, vez: (this.s?.vez ?? 0) + 1, vistos: this.s?.vistos ?? [], respondido: 0, fechado: '', feitos: this.s?.feitos ?? [], n: this.s?.n ?? 0 };
   }
   async #salvar() {
     if (!this.s) return; // encerrada pelo app
@@ -41,9 +43,13 @@ export class Conversa extends DurableObject {
   }
   /** Grava e manda a cópia da conversa para o app. Sem ela o bot continua funcionando. */
   async #salvarEPublicar() {
+    if (this.s) this.s.hid ??= crypto.randomUUID(); // conversa de antes do histórico
     await this.#salvar();
-    if (!this.env.COMANDA_KEY || !this.s) return;
     const s = this.s;
+    if (!s) return;
+    try { await this.#guardar(); }
+    catch (e) { console.error('Conversa não guardada:', e.message); if (this.s === s) { s.prazos.guardar = Date.now() + 60_000; await this.#salvar(); } }
+    if (!this.env.COMANDA_KEY || this.s !== s) return;
     try {
       await this.#atualizarCardapio();
       if (this.s !== s) return;
@@ -53,13 +59,20 @@ export class Conversa extends DurableObject {
     } catch (e) { console.error('Conversa não chegou ao app:', e.message); s.prazos.publicar = Date.now() + 5000; }
     if (this.s === s) await this.#salvar();
   }
+  /** Cópia para o histórico, que não tem prazo. Tira a cópia antes de qualquer espera. */
+  async #guardar() {
+    if (!this.s?.c.msgs.length) return;
+    this.s.hid ??= crypto.randomUUID();
+    const { n, digitando, enviando, ...v } = this.#copia();
+    return this.env.HISTORICO.getByName('loja').guardar(v);
+  }
   #copia() {
     const s = this.s, c = s.c, v = Bot.validar(c.pedido, casa(this.env, s.cadastro, this.app));
     return {
-      nome: s.nome, n: s.n, fone: s.fone, ultima: s.ultima, estado: c.estado, motivo: c.motivo, resumo: c.resumo, cadastro: s.cadastro,
+      nome: s.nome, hid: s.hid, inicio: c.msgs[0]?.hora ?? s.ultima, n: s.n, fone: s.fone, ultima: s.ultima, estado: c.estado, motivo: c.motivo, resumo: c.resumo, cadastro: s.cadastro,
       pedidoId: s.enviado ? s.pedidoId : '', enviando: !!s.retida, digitando: !!s.prazos.responder || !!this.pensando,
       msgs: c.msgs.map(m => ({ de: m.de, texto: m.audio && !m.texto ? '[Áudio]' : m.texto, hora: m.hora, ...(m.id && { id: m.id }), ...(m.envio && { envio: m.envio }),
-        ...(m.midia && { midia: m.midia.tipo || 'arquivo' }), ...(m.fotos && { fotos: m.fotos.map(f => `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg`) }) })),
+        ...(m.audio && m.id && { audio: true }), ...(m.midia && { midia: m.midia.tipo || 'arquivo' }), ...(m.fotos && { fotos: m.fotos.map(f => `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg`) }) })),
       pedido: c.pedido, conta: { linhas: v.linhas, bairro: v.bairro?.nome ?? '', taxa: v.taxa, maquina: v.maquina, total: v.total, troco: v.troco, falta: v.falta },
     };
   }
@@ -90,6 +103,8 @@ export class Conversa extends DurableObject {
     const comando = this.teste ? lida?.texto?.trim().toLowerCase() : '';
     const falso = comando === '#pedido', recomeca = comando === '#nova' || falso;
     if (!this.s || recomeca || agora - this.s.ultima > NOVA_APOS) {
+      // Sem esperar: outra mensagem poderia entrar no meio da troca.
+      if (this.s) this.ctx.waitUntil(this.#guardar().catch(e => console.error('Conversa anterior não guardada:', e.message)));
       this.#largarPedido();
       this.abortar?.abort();
       this.s = this.#nova(base);
@@ -103,7 +118,9 @@ export class Conversa extends DurableObject {
     else if (comando === '#pix') await this.#pixDeTeste();
     else if (recomeca) this.#nota('Conversa nova. Pode escrever como cliente.');
     else if (lida) {
-      s.c.msgs.push({ de: 'cliente', hora: agora, ...lida, ...(lida.midia && { id: m.id }) });
+      s.c.msgs.push({ de: 'cliente', hora: agora, ...lida, ...((lida.midia || lida.audio) && { id: m.id }) });
+      const arquivo = lida.midia ?? (lida.audio && { id: lida.audio, tipo: lida.tipoAudio });
+      if (arquivo) this.ctx.waitUntil(this.env.HISTORICO.getByName(nome).guardarArquivo({ id: m.id, nome, midia: arquivo.id, tipo: arquivo.tipo }).catch(e => console.error('Arquivo não anotado:', e.message)));
       s.ultimaMsg = m.id;
       if (s.c.estado === 'cozinha') this.#pessoa('O cliente escreveu depois do pedido confirmado.');
       else if (s.c.msgs.length > MAX_MENSAGENS && ['bot', 'conferir'].includes(s.c.estado)) this.#pessoa('Conversa longa demais.', CHAMAR);
@@ -121,10 +138,10 @@ export class Conversa extends DurableObject {
     await this.#salvarEPublicar();
   }
 
-  /** Atendente na aba "Responder" do app: responder, assumir, devolver, cadastro ou nova. */
+  /** Atendente na aba "Responder" do app: responder, assumir, devolver, cadastro, nova ou, só no app Conversas, apagar. */
   async comando({ id, tipo, texto }) {
     const s = this.s, nao = erro => ({ ok: false, erro });
-    if (!s) return tipo === 'nova' ? { ok: true } : nao('Esta conversa já foi encerrada.');
+    if (!s) return ['nova', 'apagar'].includes(tipo) ? { ok: true } : nao('Esta conversa já foi encerrada.');
     s.feitos ??= [];
     if (s.feitos.includes(id)) return { ok: true }; // o app repetiu porque não recebeu a resposta
     const c = s.c, humano = ['atendente', 'recusado', 'cozinha'].includes(c.estado);
@@ -155,8 +172,11 @@ export class Conversa extends DurableObject {
         if (c.msgs.at(-1)?.de === 'cliente') s.prazos.responder = Date.now();
       }
     } else if (tipo === 'cadastro') s.cadastro = texto.slice(0, 300);
-    else if (tipo === 'nova') {
-      if (s.retida || (c.estado === 'conferir' && s.enviado)) return nao('Confirme ou recuse o pedido antes de começar outra conversa.');
+    else if (tipo === 'nova' || tipo === 'apagar') {
+      if (s.retida || (c.estado === 'conferir' && s.enviado)) return nao('Confirme ou recuse o pedido antes de encerrar esta conversa.');
+      // Encerrar continua no histórico; apagar tira de lá também (painel.js).
+      if (tipo === 'nova') await this.#guardar().catch(e => console.error('Conversa encerrada não guardada:', e.message));
+      if (this.s !== s) return { ok: true };
       await this.#apagarTudo();
       return { ok: true };
     } else return nao('O bot não conhece esse comando. Atualize o bot.');
@@ -193,7 +213,10 @@ export class Conversa extends DurableObject {
   }
 
   /** Arquivo que o cliente mandou, pelo id da mensagem. */
-  async midia(id) { return (id && this.s?.c.msgs.find(m => m.id === id)?.midia) || null; }
+  async midia(id) {
+    const m = id && this.s?.c.msgs.find(x => x.id === id);
+    return m?.midia ?? (m?.audio ? { id: m.audio, tipo: m.tipoAudio ?? 'audio/ogg' } : null);
+  }
 
   /** Resposta da comanda a uma tarefa: cadastro do cliente, pedido enviado ou situação do pedido. */
   async daComanda({ tipo, id, status, corpo }) {
@@ -237,8 +260,14 @@ export class Conversa extends DurableObject {
   async alarm() {
     if (!this.s) return;
     const venceu = k => { const v = this.s?.prazos[k]; if (!v || v > Date.now()) return false; delete this.s.prazos[k]; return true; };
-    if (venceu('apagar')) return this.#apagarTudo();
-    venceu('publicar'); // a cópia vai no fim
+    if (venceu('apagar')) {
+      const s = this.s;
+      try { await this.#guardar(); } // só sai daqui depois de estar no histórico
+      catch (e) { console.error('Conversa não guardada:', e.message); s.prazos.apagar ??= Date.now() + 10 * 60_000; }
+      if (this.s !== s || s.prazos.apagar) return this.#salvar(); // falhou, ou o cliente escreveu agora
+      return this.#apagarTudo();
+    }
+    venceu('publicar'); venceu('guardar'); // as cópias vão no fim
     if (venceu('fila')) await this.#paraFila();
     if (venceu('enviar')) await this.#enviarTudo();
     if (venceu('responder')) {
@@ -365,7 +394,7 @@ export class Conversa extends DurableObject {
     s.prazos.desistir = Date.now() + DESISTIR_APOS;
     const audios = s.c.msgs.filter(m => m.audio).map(m => m.texto.replace('[Áudio] ', '')).join(' / ');
     const resumo = s.c.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
-    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: s.c.pedido } });
+    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: paraComanda(s.c.pedido) } });
     s.prazos.fila = Date.now();
   }
 

@@ -13,7 +13,7 @@ async function montar(vars = {}) {
   t.mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: 'bot', modules: [{ type: 'ESModule', path: 'worker.js', contents: fs.readFileSync('.teste/worker.js', 'utf8') }],
     compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'],
-    durableObjects: { CONVERSA: { className: 'Conversa', useSQLite: true }, FILA: { className: 'Fila', useSQLite: true }, IA: { className: 'Ia', useSQLite: true } },
+    durableObjects: { CONVERSA: { className: 'Conversa', useSQLite: true }, FILA: { className: 'Fila', useSQLite: true }, IA: { className: 'Ia', useSQLite: true }, HISTORICO: { className: 'Historico', useSQLite: true } },
     serviceBindings: { AI: { name: 'ia', entrypoint: 'IA' } },
     bindings: { APP_SECRET: 's', VERIFY_TOKEN: 'v', WA_TOKEN: 'w', NUMEROS: NUM, MODO_TESTE: 'sim', ANTHROPIC_API_KEY: 'k', COMANDA_KEY: 'c', JUNTAR_MS: '250', AVISAR_MS: '900', ...vars },
     outboundService: async req => {
@@ -90,6 +90,12 @@ const testes = {
     await t.meta('isso');
     const p = await t.pega('/bot/pedido');
     assert(p.corpo.resumo.includes('transcritos por programa: quero uma calabresa'));
+  },
+  'retirada sem forma de pagamento chega à comanda com o aviso de pagar na hora': async t => {
+    t.respostas.push(R({ pedido: pedido({ tipo: 'retirada', cliente: 'Ana', endereco: '', bairro: '', pagamento: null }) }));
+    await t.meta('calabresa G, vou pegar, Ana'); await ate(() => t.disse('Pagamento na retirada'), 'comanda'); await t.meta('sim');
+    const { corpo } = await t.pega('/bot/pedido');
+    assert.equal(corpo.total, 3100); assert.equal(corpo.pedido.pagamento, 'dinheiro'); assert(corpo.pedido.obs.startsWith('PAGA NA RETIRADA')); assert(corpo.resumo.includes('confirmou'));
   },
   'áudio que falha pede para escrever': async t => {
     t.audioFalha = true; t.respostas.push(R({ resposta: 'Pode escrever?', pedido: pedido({ itens: [] }) }));
@@ -329,6 +335,73 @@ const testes = {
     await ate(() => t.disse('Pedido confirmado'), 'confirmado');
     ws.close(); await espera(100); await t.meta('oi'); await ate(async () => (await t.app()).conversas.lista.length, 'segue sem a ligação');
   },
+  'app Conversas: só abre com a senha, e lê tudo': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const api = (rota, { cookie = '', corpo, ip = '1.1.1.1' } = {}) => t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, { method: corpo ? 'POST' : 'GET', ...(corpo && { body: JSON.stringify(corpo) }), headers: { cookie, 'cf-connecting-ip': ip } });
+    t.respostas.push(R({ resposta: 'Vi!', pedido: pedido({ itens: [] }) }));
+    await t.meta({ type: 'image', image: { id: 'foto1', mime_type: 'image/svg+xml' } }); await ate(() => t.disse('Vi!'), 'resposta');
+    assert.equal((await api('lista')).status, 401); assert.equal((await api('arquivo?conversa=x&id=y')).status, 401);
+    assert.equal((await api('entrar', { corpo: { senha: 'errada' } })).status, 401); assert.equal((await api('entrar', { corpo: {} })).status, 401);
+    const r = await api('entrar', { corpo: { senha: 'senha-de-teste-1' } }), posto = r.headers.get('set-cookie'), cookie = posto.split(';')[0];
+    assert.equal(r.status, 200); for (const x of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/conversas']) assert(posto.includes(x));
+    const v = await (await api('lista?desde=0', { cookie })).json(); assert.equal(v.lista[0].fone, PARA); assert(v.lista[0].msgs.some(m => m.texto === 'Vi!'));
+    assert.deepEqual((await (await api('lista?desde=' + v.ate, { cookie })).json()).lista, []);
+    // Um arquivo que poderia rodar código nunca abre na tela.
+    const a = await api(`arquivo?conversa=${encodeURIComponent(v.lista[0].nome)}&id=${v.lista[0].msgs[0].id}`, { cookie });
+    assert.equal(a.status, 200); assert.equal(a.headers.get('content-type'), 'application/octet-stream'); assert.equal(a.headers.get('content-disposition'), 'attachment');
+    // Validade esticada, assinatura trocada e escrita não passam.
+    const [, ate_, sinal] = cookie.match(/=(\d+)\.(.+)/);
+    assert.equal((await api('lista', { cookie: `conversas=${Number(ate_) + 1}.${sinal}` })).status, 401); assert.equal((await api('lista', { cookie: `conversas=${ate_}.${'0'.repeat(64)}` })).status, 401);
+    assert.equal((await api('lista', { cookie, corpo: {} })).status, 403);
+    for (let i = 0; i < 10; i++) assert.equal((await api('entrar', { corpo: { senha: 'x' }, ip: '2.2.2.2' })).status, 401);
+    assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '2.2.2.2' })).status, 429);
+    assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '3.3.3.3' })).status, 200);
+  }],
+  'app Conversas: assumir, responder uma vez só e devolver ao bot': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    t.respostas.push(R({ resposta: 'Oi!', pedido: pedido({ itens: [] }) }));
+    await t.meta('quero pedir'); await ate(() => t.disse('Oi!'), 'bot');
+    const url = 'https://bot.test/conversas/api/', conversa = `${NUM}:${PARA}`;
+    const cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const manda = async (c, h = {}) => { const r = await t.mf.dispatchFetch(url + 'comando', { method: 'POST', body: JSON.stringify({ conversa, ...c }), headers: { cookie, origin: 'https://bot.test', ...h } }); return [r.status, (await r.json()).erro]; };
+    assert.equal((await manda({ id: 'comando-0', tipo: 'assumir' }, { cookie: '' }))[0], 401);
+    assert.equal((await manda({ id: 'comando-0', tipo: 'assumir' }, { origin: 'https://outro.test' }))[0], 403);
+    assert.equal((await manda({ id: 'comando-0', tipo: 'nova' }))[0], 400);
+    const cedo = await manda({ id: 'comando-1', tipo: 'responder', texto: 'cedo' }); assert.equal(cedo[0], 409); assert(cedo[1].includes('Assumir'));
+    assert.equal((await manda({ id: 'comando-2', tipo: 'assumir' }))[0], 200);
+    for (let i = 0; i < 2; i++) assert.equal((await manda({ id: 'comando-3', tipo: 'responder', texto: 'Aqui é o Levy' }))[0], 200);
+    await ate(() => t.disse('Aqui é o Levy'), 'resposta'); await espera(400);
+    assert.equal(t.saiu.filter(m => m.text?.body === 'Aqui é o Levy').length, 1); assert(!t.disse('cedo'));
+    assert.equal((await manda({ id: 'comando-4', tipo: 'devolver' }))[0], 200); assert.equal((await t.conversa()).estado, 'bot');
+  }],
+  'app Conversas: guarda tudo sem prazo, toca o áudio e apaga quando pedem': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const url = 'https://bot.test/conversas/api/', conversa = `${NUM}:${PARA}`;
+    const cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const pede = (rota, h = {}) => t.mf.dispatchFetch(url + rota, { headers: { cookie, ...h } }), le = async rota => (await pede(rota)).json();
+    const apaga = (h = {}) => t.mf.dispatchFetch(url + 'apagar', { method: 'POST', body: JSON.stringify({ conversa }), headers: { cookie, origin: 'https://bot.test', ...h } });
+    assert.equal((await t.mf.dispatchFetch(url + 'historico')).status, 401);
+    t.respostas.push(R({ resposta: 'Primeira', pedido: pedido({ itens: [] }) }), R({ resposta: 'Segunda', pedido: pedido({ itens: [] }) }));
+    await t.meta(audio); await ate(() => t.disse('Primeira'), 'primeira');
+    const [viva] = (await le('historico')).lista, som = viva.msgs[0]; assert(som.audio); assert(som.texto.startsWith('[Áudio] quero'));
+    const arquivo = `arquivo?conversa=${encodeURIComponent(conversa)}&id=${som.id}`;
+    await espera(1500); t.audioFalha = true; // guardado aqui: não depende mais da Meta
+    let r = await pede(arquivo); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'audio/ogg'); assert.equal(await r.text(), 'ogg');
+    r = await pede(arquivo, { range: 'bytes=0-1' }); assert.equal(r.status, 206); assert.equal(r.headers.get('content-range'), 'bytes 0-1/3'); assert.equal(await r.text(), 'og');
+    assert.equal((await pede(arquivo, { range: 'bytes=9-' })).status, 416);
+    // Outra conversa não apaga a primeira.
+    await t.meta('#nova'); await t.meta('quero pedir de novo'); await ate(() => t.disse('Segunda'), 'segunda'); await espera(300);
+    const { lista } = await le('historico'); assert.equal(lista.length, 1); assert(lista[0].msgs.some(m => m.texto === 'Segunda')); assert(!lista[0].msgs.some(m => m.texto === 'Primeira'));
+    const velhas = await le(`anteriores?conversa=${conversa}&antes=${lista[0].inicio}`); assert.equal(velhas.lista.length, 1); assert.equal(velhas.mais, false); assert(velhas.lista[0].msgs.some(m => m.texto === 'Primeira'));
+    const achou = (await le('historico?q=CALABRESA')).lista; assert.equal(achou.length, 1); assert.equal(achou[0].achada, velhas.lista[0].inicio);
+    assert.equal((await le('historico?q=99999-0000')).lista.length, 1); assert.equal((await le('historico?q=lasanha')).lista.length, 0);
+    // Encerrar pelo app da comanda tira de lá, mas não do histórico.
+    assert.equal((await t.mandar('nova', '')).ok, true); assert.equal((await le('historico')).lista.length, 1);
+    assert.equal((await apaga({ origin: 'https://outro.test' })).status, 403); assert.equal((await apaga({ cookie: '' })).status, 401);
+    assert.equal((await apaga()).status, 200);
+    assert.deepEqual((await le('historico')).lista, []); assert.deepEqual((await le(`anteriores?conversa=${conversa}&antes=9e15`)).lista, []); assert.equal((await pede(arquivo)).status, 404);
+  }],
+  'app Conversas: sem senha forte criada, não mostra nada': [{ CONVERSAS_SENHA: 'curta' }, async t => {
+    for (const rota of ['lista', 'entrar']) assert.equal((await t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, rota === 'entrar' ? { method: 'POST', body: '{"senha":"curta"}' } : {})).status, 503);
+    assert((await (await t.mf.dispatchFetch('https://bot.test/conversas/api/lista')).json()).erro.includes('curta demais'));
+  }],
   'sem IA nenhuma, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
 };

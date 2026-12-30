@@ -2,8 +2,10 @@
 import { mesmoTexto, assinaturaOk } from './seguranca.js';
 import { comNove, baixar } from './whatsapp.js';
 import { lerCasa } from './casa.js';
+import { painel } from './painel.js';
 export { Conversa } from './conversa.js';
 export { Fila } from './fila.js';
+export { Historico } from './historico.js';
 export { Ia } from './ia-local.js';
 
 const lista = t => String(t ?? '').split(',').map(x => x.trim()).filter(Boolean);
@@ -68,6 +70,7 @@ export default {
       return req.headers.get('upgrade') === 'websocket' ? env.FILA.getByName('loja').fetch(req) : new Response('', { status: 426 });
     }
     if (url.pathname === '/comanda/midia') return req.method === 'GET' ? midia(req, env, url) : new Response('', { status: 405 });
+    if (url.pathname.startsWith('/conversas/api/')) return painel(req, env, url);
     // O computador da loja liga aqui para responder com a IA local.
     if (url.pathname === '/ia') {
       const chave = (req.headers.get('authorization') || '').replace(/^Bearer /, '');

@@ -6,6 +6,7 @@ import { lerCardapio } from './cardapio-app.js';
 const REENTREGA = 30_000, VALIDADE_CONSULTA = 120_000;
 const MAX_CONVERSAS = 600 * 1024;               // por busca; o computador aceita até 1 MB
 const LEMBRAR_APAGADA = 48 * 3600_000;
+const TENTATIVAS = 10, ESPERA_SENHA = 15 * 60_000; // senha do app Conversas
 const CARDAPIO_A_CADA = 10 * 60_000, CARDAPIO_DE_NOVO = 60_000; // depois de receber; se não veio
 
 export class Fila extends DurableObject {
@@ -80,6 +81,22 @@ export class Fila extends DurableObject {
       lista.push(v);
     }
     return { tudo, ate: ultimo, lista };
+  }
+
+  /** Para o app Conversas (src/painel.js). */
+  async conversas(desde) { return this.#conversasDesde(desde); }
+
+  /** Conta a tentativa antes de conferir a senha. false = passou do limite; espera 15 minutos. */
+  async tentarSenha(quem) {
+    const agora = Date.now(), todas = Object.fromEntries(Object.entries((await this.ctx.storage.get('senha')) ?? {}).filter(([, v]) => v.ate > agora));
+    const v = todas[quem] ?? { n: 0, ate: agora + ESPERA_SENHA };
+    if (v.n >= TENTATIVAS || (!todas[quem] && Object.keys(todas).length >= 1000)) return false;
+    await this.ctx.storage.put('senha', { ...todas, [quem]: { ...v, n: v.n + 1 } });
+    return true;
+  }
+  async acertouSenha(quem) {
+    const { [quem]: _, ...outras } = (await this.ctx.storage.get('senha')) ?? {};
+    await this.ctx.storage.put('senha', outras);
   }
 
   /** O que o atendente fez na aba "Responder". Repetir o mesmo id não envia duas vezes. */
