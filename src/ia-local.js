@@ -22,10 +22,10 @@ export class Ia extends DurableObject {
   }
 
   /** Manda uma pergunta ao computador e espera a resposta do modelo, em texto. */
-  async perguntar(pergunta) {
+  async perguntar(pergunta, id = crypto.randomUUID()) {
     const ws = this.ctx.getWebSockets().findLast(w => w.readyState === 1);
     if (!ws) throw new Error(DESLIGADA);
-    const id = crypto.randomUUID(), t0 = Date.now();
+    const t0 = Date.now();
     return new Promise((ok, falha) => {
       const relogio = setTimeout(() => { this.esperando.delete(id); falha(new Error(DEMOROU)); }, Number(this.env.IA_ESPERA_MS) || ESPERA);
       this.esperando.set(id, { ok, falha, relogio, ws, t0 });
@@ -33,9 +33,20 @@ export class Ia extends DurableObject {
     });
   }
 
+  /** O cliente escreveu de novo: larga a pergunta antiga e libera a vaga no computador. */
+  async cancelar(id) {
+    const e = this.esperando.get(id);
+    if (!e) return;
+    this.esperando.delete(id); clearTimeout(e.relogio);
+    // Uma ponte antiga não conhece o cancelamento e trataria isto como pergunta.
+    if (e.ws.deserializeAttachment()?.cancelar) try { e.ws.send(JSON.stringify({ cancela: id })); } catch {}
+    e.falha(new Error('Pergunta cancelada'));
+  }
+
   webSocketMessage(ws, texto) {
     let r;
     try { r = JSON.parse(texto); } catch { return; }
+    if (r?.aceita === 'cancelar') return ws.serializeAttachment({ cancelar: true });
     const e = this.esperando.get(r?.id);
     if (!e || e.ws !== ws) return;
     this.esperando.delete(r.id); clearTimeout(e.relogio);
@@ -51,4 +62,11 @@ export class Ia extends DurableObject {
 }
 
 /** Função "perguntar" do bot.js, respondida pelo computador da loja. RESPOSTA_CURTA em "sim": a IA só escreve o que mudou no pedido. */
-export const criarPerguntarLocal = (env, cfg) => async (turnos, atual) => lerResposta(await env.IA.getByName('loja').perguntar(montarPergunta(cfg, turnos, { curto: true, mudancas: env.RESPOSTA_CURTA === 'sim', atual })));
+export const criarPerguntarLocal = (env, cfg, signal) => async (turnos, atual) => {
+  const id = crypto.randomUUID(), ia = env.IA.getByName('loja');
+  signal?.throwIfAborted();
+  const parar = () => { ia.cancelar(id).catch(() => {}); };
+  signal?.addEventListener('abort', parar, { once: true });
+  try { return lerResposta(await ia.perguntar(montarPergunta(cfg, turnos, { curto: true, mudancas: env.RESPOSTA_CURTA === 'sim', atual }), id)); } 
+  finally { signal?.removeEventListener('abort', parar); }
+};
