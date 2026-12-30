@@ -129,7 +129,7 @@ await t('na retirada, paga quando vier buscar',async()=>{
     assert.equal(await diz(a,'sim'),0);assert.equal(a.estado,'conferir');assert.equal(a.pedido.pagamento,null);assert(a.msgs.at(-1).texto.includes('paga quando vier'));assert(!/Chave Pix/.test(a.msgs.at(-1).texto));assert(a.resumo.includes('Paga na retirada'))}
   const b=await abre();assert.equal(await diz(b,'pix'),0);assert.equal(b.pedido.pagamento,'pix');assert(b.msgs.at(-1).texto.includes('Pix'));
   const d=await abre('calabresa G, vou pegar, Ana, pago no pix quando for buscar',{pagamento:'pix'});assert.equal(d.pedido.pagamento,null);
-  const e=await abre('calabresa G, vou pegar, Ana, no cartão',{pagamento:'credito'},'Anotei!');assert(e.msgs.at(-1).texto.includes('R$ 32,00'));
+  const e=await abre('calabresa G, vou pegar, Ana, no cartão',{pagamento:'credito'},'Anotei!');assert(e.msgs.at(-1).texto.includes('R$ 32,00'));assert(e.msgs.at(-1).texto.includes('Cartão de crédito, na retirada'));
   const g=await abre('calabresa G, vou pegar, Ana, em dinheiro',{pagamento:'dinheiro'},'Anotei!');assert(validar(g.pedido,{}).completo);
   assert(!validar(P({pagamento:null}),{}).completo);assert(!validar(P({pagamento:'dinheiro'}),{}).completo)});
 await t('pergunta o pagamento uma vez só',async()=>{

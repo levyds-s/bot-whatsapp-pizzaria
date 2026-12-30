@@ -18,7 +18,7 @@ const SEM_LOJA = 'Seu pedido está montado, mas a loja ainda não me respondeu.\
 const SEM_PEDIDO = 'Desculpa, não consegui passar seu pedido para a loja, então ele *não foi feito*.\n\nSe ainda quiser, me chama de novo daqui a pouco.';
 const RECUSADO = 'A equipe não conseguiu aceitar seu pedido agora.\n\nUma pessoa vai falar com você por aqui.';
 // O app da comanda exige uma forma de pagamento. Quem paga na retirada vai como dinheiro (sem taxa), com o aviso na observação.
-const paraComanda = p => p.pagamento || p.tipo !== 'retirada' ? p : { ...p, pagamento: 'dinheiro', trocoPara: null, obs: ['PAGA NA RETIRADA, forma a combinar', p.obs].filter(Boolean).join('. ') };
+const paraComanda = p => p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { ...p, ...(!p.pagamento && { pagamento: 'dinheiro', trocoPara: null }), obs: ['PAGA NA RETIRADA' + (p.pagamento ? '' : ', forma a combinar'), p.obs].filter(Boolean).join('. ') };
 const CONFIRMADO = p => `Pedido confirmado, já estamos preparando! 🍕\n\nA gente avisa quando ${p.tipo === 'retirada' ? 'estiver pronto' : 'sair para entrega'}.`;
 
 export class Conversa extends DurableObject {
