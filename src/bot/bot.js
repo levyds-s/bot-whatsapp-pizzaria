@@ -138,6 +138,8 @@ globalThis.Bot = (() => {
   function umaConfirmacao(texto, p) {
     const sobra = f => { const n = norm(f);
       if (/\bmais alguma coisa\b|\balgo mais\b/.test(n) && f.includes('?')) return true;
+      // "O sistema vai te mandar a chave Pix agora": a cobrança só sai depois do "sim".
+      if (p.pagamento === 'pix' && !f.includes('?') && (/\b(?:mand\w*|envi\w*|gera\w*)\b.*\b(?:chave|codigo|valor|cobranca)\b/.test(n) && !/\bcomprovante\b/.test(n) || /\bcomprovante\b.*\bte avis\w*/.test(n))) return true;
       return /\b(?:confere|confira|conferir|confirm\w*|tudo certo|certinho|posso (?:anotar|fechar|mandar))\b|^(?:es)?ta certo$|\bendereco\b.*\bta certo$/.test(n) && (f.includes('?') || /^(?:confere|confira|deixa eu|vou|so (?:me |para |pra |falta |preciso )?)/.test(n)); };
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !sobra(f)).join(' ')).join('\n')).join('')
       .replace(/,\s*(?:t[áa]|est[áa]) (?:certo|bom|ok)\s*\?/gi, '.').replace(/^[^\p{L}\p{N}[]+\n/u, '').replace(/\n{3,}/g, '\n\n').trim(); // "..., tá certo? Tudo certo?" e emoji sozinho no começo
