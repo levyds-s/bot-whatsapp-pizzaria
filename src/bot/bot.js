@@ -8,6 +8,19 @@ globalThis.Bot = (() => {
   const nova = () => ({ estado: 'bot', msgs: [], pedido: vazio(), mostrada: '', resumo: '', motivo: '', uso: { chamadas: 0, enviados: 0, recebidos: 0 } });
 
   const FOTOS = ['pizzas', 'paes', 'pasteis', 'sanduiches', 'bebidas']; // uma foto do cardápio para cada
+  // Fotos do cardápio: só quando o cliente pede ou a resposta fala delas, e cada uma vai uma vez. De novo, só se ele pedir.
+  const PEDE = /\b(cardapios?|menu|fotos?|imagem|imagens|sabor|sabores|opcao|opcoes|quais|o que (voces )?tem)\b/;
+  const PERGUNTA = /\b(qual|tem|tipos?|precos?|valor|valores|mostra|vende|vendem)\b/;
+  const FALA_DELAS = /\b(cardapio|fotos?|olhada|sabores|opcoes|segue|olha|veja)\b/;
+  const JA_TEM = /\b(vou|vamos|deixa eu|to|estou|ja) (\w+ )?(olhar|olhando|olhei|ver|vendo|vi|escolher|escolhendo|escolho|recebi|dar uma)\b/;
+  const DE_NOVO = /\b(de novo|outra vez|novamente|reenvia|nao (chegou|chegaram|abriu|abre|abriram|carregou|recebi|veio))\b/;
+  function fotosParaMandar(c, pedidas, texto) {
+    const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), fala = norm(c.msgs.slice(fim + 1).map(m => m.texto).join(' '));
+    if (DE_NOVO.test(fala) || (PEDE.test(fala) && !JA_TEM.test(fala)) || !texto) return pedidas;
+    if (!PERGUNTA.test(fala) && !FALA_DELAS.test(norm(texto))) return [];
+    const foram = new Set(c.msgs.flatMap(m => m.fotos ?? []));
+    return pedidas.filter(f => !foram.has(f));
+  }
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -224,10 +237,12 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     }
     const dizer = texto => {
       const pedidas = [...texto.matchAll(MARCA_FOTO)].map(m => norm(m[1]));
-      const fotos = pedidas.length && FOTOS.filter(f => pedidas.includes(f));
+      let fotos = FOTOS.filter(f => pedidas.includes(f));
+      if (pedidas.length && !fotos.length) fotos = FOTOS; // sem parte definida, vai o cardápio completo
       texto = texto.replace(MARCA_FOTO, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      fotos = fotosParaMandar(c, fotos, texto);
       if (texto) c.msgs.push({ de: 'bot', texto, hora: Date.now() });
-      if (fotos) c.msgs.push({ de: 'bot', tipo: 'cardapio', fotos: fotos.length ? fotos : FOTOS, texto: `(foto do cardápio: ${fotos.length ? fotos.join(', ') : 'completo'})`, hora: Date.now() });
+      if (fotos.length) c.msgs.push({ de: 'bot', tipo: 'cardapio', fotos, texto: `(foto do cardápio: ${fotos.length < FOTOS.length ? fotos.join(', ') : 'completo'})`, hora: Date.now() });
     };
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
     // Troco menor que o total é um engano comum do cliente: pergunta de novo em vez de chamar uma pessoa.

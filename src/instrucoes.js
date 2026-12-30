@@ -4,7 +4,7 @@ import { formatoEstrito } from './formato.js';
 
 // Modelos pequenos se perdem nestes pontos, então eles vão repetidos no fim das regras.
 const REFORCO = `CONFIRA ANTES DE RESPONDER
-- Foto do cardápio: preencha o campo "cardapio" ("completo" ou a parte pedida). Sem isso a foto NÃO vai. Se não é para mandar foto, deixe "".
+- Foto do cardápio: preencha o campo "cardapio" ("completo" ou a parte pedida). Sem isso a foto NÃO vai. Só mande quando o cliente pedir o cardápio, os sabores ou as opções. Em cumprimento, pedido pronto, ou se a foto já foi enviada na conversa, deixe "".
 - Nome parecido: escolha o item de escrita mais próxima, não um que só lembra. "x-eg" é X-Egg, "x-burg" é X-Burguer (não é Hambúrguer).
 - "com X a mais", "extra de X" ou "adicional de X" é outro item, da categoria Adicionais.
 - "Não precisa de troco" ou "sem troco" quer dizer dinheiro, com trocoPara 0.
