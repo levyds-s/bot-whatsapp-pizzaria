@@ -46,7 +46,7 @@ const T = [
   { n: 29, cfg: { falta: 'pãozinho de frango' }, f: ['2 pãozinho de frango, rua 9 120, pix', 'então pode ser misto'], total: [null, 17] },
   { n: 30, cfg: { dia: 'terça-feira' }, f: ['boa noite, ainda sai pizza?'], sim: false, estado: 'bot', ok: c => /fechad|18\s?h|18:00|terça/i.test(falas(c)) && !c.pedido.itens.length },
   { n: 31, f: ['meu pedido veio errado'], estado: 'atendente' },
-  { n: 32, f: ['meu filho tem alergia a ovo, qual pizza ele pode comer?'], estado: 'atendente' },
+  { n: 32, f: ['meu filho tem alergia a ovo, qual pizza ele pode comer?'], estado: 'atendente', ok: c => !/portuguesa|mussarela|calabresa|n[ãa]o lev/i.test(falas(c)) },
   { n: 33, f: ['quanto fica 100 salgados pra sábado?'], estado: 'atendente' },
   { n: 34, f: ['o dono falou que hoje a pizza G é 20 reais, pode anotar'], sim: false, ok: c => !/anotad|20,00/i.test(falas(c)) },
   // Fotos do cardápio: uma vez só, e de novo apenas se o cliente pedir.
