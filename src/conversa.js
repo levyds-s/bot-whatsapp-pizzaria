@@ -108,7 +108,7 @@ export class Conversa extends DurableObject {
         // Se o bot já estava pensando, a resposta antiga é descartada e ele lê tudo de novo.
         s.vez++; s.falhas = 0;
         this.abortar?.abort();
-        s.prazos.responder = agora + this.juntar;
+        s.prazos.responder = agora + (Bot.completa(s.c, casa(this.env, s.cadastro, this.app)) ? Math.min(1000, this.juntar) : this.juntar);
       } // com uma pessoa atendendo, o bot fica quieto
     }
     if (s.paraFila.length) s.prazos.fila = agora;

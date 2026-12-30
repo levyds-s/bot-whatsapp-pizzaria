@@ -52,7 +52,7 @@ async function montar(vars = {}) {
 const pedido = o => ({ tipo: 'entrega', cliente: '', endereco: 'Rua 9, 120', referencia: '', bairro: 'Residencial Raquel de Queiroz', pagamento: 'pix', trocoPara: null, itens: [{ nome: 'Calabresa', categoria: 'Pizzas', tamanho: 'G', segundoSabor: '', borda: '', qtd: 1, obs: '' }], obs: '', ...o });
 const R = (o = {}) => ({ resposta: 'Anotei!', pedido: pedido(), clienteConfirmou: false, atendente: null, resumo: 'Quer uma calabresa G.', ...o });
 const audio = { type: 'audio', audio: { id: 'a1' } };
-async function fechar(t) { t.respostas.push(R(), R({ clienteConfirmou: true })); await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 32,00'), 'comanda'); await t.meta('sim'); }
+async function fechar(t) { t.respostas.push(R()); await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 32,00'), 'comanda'); await t.meta('sim'); }
 
 const testes = {
   'entrada: assinatura, verificação, número da loja e chave da comanda': async t => {
@@ -62,9 +62,13 @@ const testes = {
     assert.equal((await t.meta('oi', { numero: '999' })).status, 200);
     await espera(700); assert.equal(t.claude.length, 0); assert.equal(t.saiu.length, 0);
   },
+  'mensagem simples não espera a pausa inteira nem usa a IA': [{ JUNTAR_MS: '6000' }, async t => {
+    const t0 = Date.now(); await t.meta('manda o cardápio'); await ate(() => t.saiu.some(m => m.type === 'image'), 'fotos', 5000);
+    assert(Date.now() - t0 < 5000); assert.equal(t.claude.length, 0);
+  }],
   'junta mensagens seguidas, descarta repetidas e pede no formato certo': async t => {
     t.respostas.push(R({ resposta: 'Boa noite!', pedido: pedido({ itens: [], endereco: '', bairro: '', tipo: null, pagamento: null }) }));
-    await t.meta('oi', { id: 'x' }); await t.meta('oi', { id: 'x' }); await t.meta('boa noite');
+    await t.meta('quero pedir', { id: 'x' }); await t.meta('quero pedir', { id: 'x' }); await t.meta('boa noite');
     await ate(() => t.disse('Boa noite!'), 'resposta');
     assert.equal(t.claude.length, 1); assert.equal(t.saiu[0].to, PARA);
     const c = t.claude[0];
@@ -110,7 +114,7 @@ const testes = {
     await t.pc([{ id: p.id, status: 422, corpo: { erros: ['Item fora do cardápio'] } }]);
     await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa'); await ate(() => t.disse('Item fora do cardápio'), 'motivo'); assert(!t.disse('pedido anotado'));
     const n = t.claude.length; await t.meta('oi?'); await espera(700); assert.equal(t.claude.length, n);
-    t.respostas.push(R({ resposta: 'Oi de novo', pedido: pedido({ itens: [] }) })); await t.meta('#nova'); await ate(() => t.disse('Conversa nova'), 'nova'); await t.meta('oi'); await ate(() => t.disse('Oi de novo'), 'recomeço');
+    t.respostas.push(R({ resposta: 'Oi de novo', pedido: pedido({ itens: [] }) })); await t.meta('#nova'); await ate(() => t.disse('Conversa nova'), 'nova'); await t.meta('quero pedir'); await ate(() => t.disse('Oi de novo'), 'recomeço');
   },
   'mudar o pagamento depois de anotado atualiza a comanda': async t => {
     await fechar(t); const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => t.disse('pedido anotado'), 'anotado');
@@ -124,18 +128,18 @@ const testes = {
     await ate(() => t.disse('NOVA'), 'nova'); assert(!t.disse('VELHA'));
   },
   'cardápio sai em fotos que existem': async t => {
-    t.respostas.push(R({ resposta: 'Segue! [[CARDAPIO]]', pedido: pedido({ itens: [] }) })); await t.meta('cardápio');
+    t.respostas.push(R({ resposta: 'Segue! [[CARDAPIO]]', pedido: pedido({ itens: [] }) })); await t.meta('me manda as fotos do cardápio');
     await ate(() => t.saiu.filter(m => m.type === 'image').length === 5, 'fotos');
     for (const m of t.saiu.filter(x => x.type === 'image')) assert(fs.existsSync('public' + new URL(m.image.link).pathname));
   },
   'falha passageira do Claude e da Meta é tentada de novo': async t => {
     t.respostas.push({ http: 529 }, { stop: 'schema_enforcement_failed' }, R({ resposta: 'Voltei' })); t.metaFalha = 1;
-    await t.meta('oi'); await ate(() => t.disse('Voltei'), 'resposta', 25000); assert.equal(t.saiu.filter(m => m.text?.body.includes('Voltei')).length, 1);
+    await t.meta('quero pedir'); await ate(() => t.disse('Voltei'), 'resposta', 25000); assert.equal(t.saiu.filter(m => m.text?.body.includes('Voltei')).length, 1);
   },
-  'chave recusada chama uma pessoa na hora': async t => { t.respostas.push({ http: 401 }); await t.meta('oi'); await ate(() => t.disse('Vou chamar'), 'pessoa'); await ate(() => t.disse('(401)'), 'motivo'); assert.equal(t.claude.length, 1); },
+  'chave recusada chama uma pessoa na hora': async t => { t.respostas.push({ http: 401 }); await t.meta('quero pedir'); await ate(() => t.disse('Vou chamar'), 'pessoa'); await ate(() => t.disse('(401)'), 'motivo'); assert.equal(t.claude.length, 1); },
   'cadastro da comanda chega ao bot': async t => {
     t.respostas.push(R({ resposta: 'Um', pedido: pedido({ itens: [] }) }), R({ resposta: 'Dois', pedido: pedido({ itens: [] }) }));
-    await t.meta('oi'); const q = await t.pega('/bot/cliente'); assert.equal(q.caminho, '/bot/cliente?telefone=' + PARA);
+    await t.meta('quero pedir'); const q = await t.pega('/bot/cliente'); assert.equal(q.caminho, '/bot/cliente?telefone=' + PARA);
     await t.pc([{ id: q.id, status: 200, corpo: { endereco: 'Rua 7, 33', referencia: '', bairro: 'Centro' } }]);
     await ate(() => t.disse('Um'), 'um'); await t.meta('quero pizza'); await ate(() => t.disse('Dois'), 'dois');
     assert(t.claude[1].system[1].text.includes('Rua 7, 33, bairro Centro')); assert(!t.claude[1].system[0].text.includes('Rua 7'));
@@ -188,7 +192,7 @@ const testes = {
   'app: configurações da casa valem na próxima mensagem': async t => {
     const casa = { falta: 'coxinha', taxaCartao: 250, pix: 'loja@pix', horario: 'todo dia das 17h às 23h', tempo: 'até 40 minutos', extra: 'Hoje tem música ao vivo.', dia: 'terça-feira', hora: '17:30' };
     await t.app({ casa }); t.respostas.push(R({ pedido: pedido({ pagamento: 'cartao' }) }));
-    await t.meta('oi'); await t.mandar('cadastro', 'Rua 5, 10'); await ate(() => t.disse('Total: R$ 34,50'), 'taxa do app');
+    await t.meta('quero pedir'); await t.mandar('cadastro', 'Rua 5, 10'); await ate(() => t.disse('Total: R$ 34,50'), 'taxa do app');
     const regras = t.claude[0].system.map(s => s.text).join('\n');
     for (const x of ['Acabou hoje: coxinha', 'todo dia das 17h às 23h', 'até 40 minutos', 'música ao vivo', 'terça-feira, 17:30. Compare com o horário', 'Rua 5, 10']) assert(regras.includes(x), x);
     t.respostas.push(R(), R({ clienteConfirmou: true }), R({ clienteConfirmou: true })); await t.meta('no pix'); await espera(900); await t.meta('sim');
@@ -229,7 +233,7 @@ const testes = {
     ws.close();
   }],
   'IA local desligada: tenta de novo e chama uma pessoa': [{ IA_KEY: 'i' }, async t => {
-    await t.meta('oi'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000);
+    await t.meta('quero pedir'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000);
     assert.equal((await t.conversa()).motivo, 'A IA local está desligada.'); assert.equal(t.claude.length, 0);
   }],
   'sem IA nenhuma, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
