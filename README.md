@@ -33,6 +33,8 @@ Também confirma ou recusa o pedido (precisa do app da comanda 1.0.21 no computa
 
 Com o pedido na cozinha, um botão avisa o cliente: "está pronto" na retirada, "saiu" na entrega (precisa da comanda 1.0.24). O toque só muda a situação na comanda, com a tarefa `POST /bot/decisao` e a `acao` `pronto` ou `saiu`; a mensagem ao cliente é o aviso único que ela já pede quando a equipe muda a situação no app dela. A comanda conta cada mudança em `andamento:<pedidoId>`, e o app acompanha. Com o computador desligado, o botão não funciona nem fica para depois.
 
+O app confere a cada 5 minutos, e ao voltar para a tela, se há versão nova no servidor, e recarrega sozinho quando ninguém está escrevendo nem ouvindo um áudio. "Devolver ao bot" só aparece com uma pessoa atendendo, e avisa quando a IA local está desligada.
+
 ### No Android
 
 `android/` é um APK que abre `/conversas/` em tela cheia; o app muda junto com o serviço, sem APK novo. Para gerar: `CONVERSAS_CHAVE=<arquivo> CONVERSAS_CHAVE_SENHA=<senha> gradle assembleRelease` dentro de `android/`. A chave de assinatura não fica no repositório: sem a mesma chave, o celular não aceita a versão nova por cima da antiga. `assembleDebug` abre o `wrangler dev` do computador, na porta 8799.

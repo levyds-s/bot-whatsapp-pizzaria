@@ -239,6 +239,17 @@ const testes = {
     t.respostas.push(R({ resposta: 'Voltei a atender' })); await t.mandar('devolver'); await ate(() => t.disse('Voltei a atender'), 'devolvida');
     assert(t.claude.at(-1).messages.some(m => JSON.stringify(m.content).includes('[Atendente humano] Aqui é a Ana')));
   },
+  'app: a IA caiu e voltou: devolver responde o que o cliente tinha perguntado': async t => {
+    for (let i = 0; i < 3; i++) t.respostas.push({ http: 500 });
+    await t.meta('uma calabresa G'); await ate(() => t.disse('Vou chamar uma pessoa'), 'chamou', 20_000);
+    t.respostas.push(R({ resposta: 'Voltei a atender' })); assert.equal((await t.mandar('devolver')).ok, true);
+    await ate(() => t.disse('Voltei a atender'), 'respondeu'); const c = await t.conversa(); assert.equal(c.estado, 'bot');
+    assert.deepEqual(c.msgs.map(m => m.de), ['bot', 'cliente', 'bot']);
+  },
+  'app: com a IA local desligada, devolver explica e a conversa continua com a pessoa': [{ IA_KEY: 'i' }, async t => {
+    await t.meta('oi'); await t.mandar('assumir'); const r = await t.mandar('devolver');
+    assert.equal(r.ok, false); assert(r.erro.includes('IA do bot está desligada')); assert.equal((await t.conversa()).estado, 'atendente');
+  }],
   'app: resposta que a Meta recusa aparece como não enviada': async t => {
     t.respostas.push(R({ atendente: 'pediu uma pessoa' })); await t.meta('quero falar com alguém');
     await ate(async () => (await t.conversa())?.estado === 'atendente', 'atendente'); await ate(() => t.disse('Aqui uma pessoa'), 'nota');
