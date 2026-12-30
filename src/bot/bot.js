@@ -17,6 +17,7 @@ globalThis.Bot = (() => {
   function fotosParaMandar(c, pedidas, texto) {
     const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), fala = norm(c.msgs.slice(fim + 1).map(m => m.texto).join(' '));
     if (DE_NOVO.test(fala) || (PEDE.test(fala) && !JA_TEM.test(fala)) || !texto) return pedidas;
+    if (JA_TEM.test(fala) && !PEDE.test(fala)) return []; // "vou dar uma olhada" não é pedido
     if (!PERGUNTA.test(fala) && !FALA_DELAS.test(norm(texto))) return [];
     const foram = new Set(c.msgs.flatMap(m => m.fotos ?? []));
     return pedidas.filter(f => !foram.has(f));
