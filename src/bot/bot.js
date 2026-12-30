@@ -22,6 +22,19 @@ globalThis.Bot = (() => {
     const foram = new Set(c.msgs.flatMap(m => m.fotos ?? []));
     return pedidas.filter(f => !foram.has(f));
   }
+  // "Misto de calabresa" serve para o Misto-calabresa e para o X-Misto de calabresa: o bot pergunta qual, uma vez por sabor.
+  function mistosEmDuvida(c, p) {
+    const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), fala = norm(c.msgs.slice(fim + 1).map(m => m.texto).join(' '));
+    const achar = nome => CARDAPIO.itens.find(i => i.categoria === 'Sanduíches' && norm(i.nome) === nome);
+    return ['calabresa', 'frango', 'bacon'].flatMap(s => {
+      const simples = achar(`misto ${s}`), x = achar(`x misto de ${s}`);
+      if (!simples || !x || c.duvidas?.includes(s)) return [];
+      const falou = [...fala.matchAll(new RegExp(`(\\w+ )?\\bmistos? (?:de|com) ${s}\\b`, 'g'))].some(m => !/^(x|pastel|pasteis|pao|paes|paozinho|paezinhos|pizza|residencial) $/.test(m[1] ?? ''));
+      const jaDisse = new RegExp(`\\b(x mistos? de ${s}|(sem|com) carne(?! de sol))\\b`).test(fala) || [simples, x].some(i => new RegExp(`\\b${Object.values(i.precos)[0] / 100}\\b`).test(fala));
+      const nomes = [norm(simples.nome), norm(x.nome)];
+      return falou && !jaDisse && p.itens.some(i => nomes.includes(norm(i?.nome))) ? [{ s, simples, x, nomes }] : [];
+    });
+  }
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -250,6 +263,13 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (!r?.atendente && erros.length === 1 && erros[0].startsWith('Troco para')) {
       c.pedido = { ...p, trocoPara: null }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
       return dizer(`O total fica em *${brl(v.total)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
+    }
+    const duvidas = r?.atendente || erros.length ? [] : mistosEmDuvida(c, p);
+    if (duvidas.length) {
+      const nomes = duvidas.flatMap(d => d.nomes), preco = i => brl(Object.values(i.precos)[0]);
+      c.duvidas = [...(c.duvidas ?? []), ...duvidas.map(d => d.s)];
+      c.pedido = { ...p, itens: p.itens.filter(i => !nomes.includes(norm(i?.nome))) }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
+      return dizer(duvidas.map(d => `De ${d.s} tem dois: o *${d.simples.nome}*, sem carne, por ${preco(d.simples)}, e o *${d.x.nome}*, com carne, por ${preco(d.x)}.`).join('\n\n') + '\n\nQual você quer?');
     }
     if (r?.atendente || erros.length) {
       c.estado = 'atendente';

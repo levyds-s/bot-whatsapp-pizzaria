@@ -6,6 +6,7 @@ import { formatoEstrito } from './formato.js';
 const REFORCO = `CONFIRA ANTES DE RESPONDER
 - Foto do cardápio: preencha o campo "cardapio" ("completo" ou a parte pedida). Sem isso a foto NÃO vai. Só mande quando o cliente pedir o cardápio, os sabores ou as opções. Em cumprimento, pedido pronto, ou se a foto já foi enviada na conversa, deixe "".
 - Nome parecido: escolha o item de escrita mais próxima, não um que só lembra. "x-eg" é X-Egg, "x-burg" é X-Burguer (não é Hambúrguer).
+- Quando o bot perguntou qual misto e o cliente respondeu, ponha no pedido o que ele escolheu, com a quantidade que ele tinha pedido antes: "sem carne", "o simples" ou "o primeiro" é o Misto; "com carne", "o x" ou "o segundo" é o X-Misto.
 - "com X a mais", "extra de X" ou "adicional de X" é outro item, da categoria Adicionais.
 - "Não precisa de troco" ou "sem troco" quer dizer dinheiro, com trocoPara 0.
 - "Antes da pista" é a linha "até a pista" da tabela; "depois da pista" é "após a pista".
