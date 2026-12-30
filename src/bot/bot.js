@@ -140,7 +140,7 @@ globalThis.Bot = (() => {
       if (/\bmais alguma coisa\b|\balgo mais\b/.test(n) && f.includes('?')) return true;
       // "O sistema vai te mandar a chave Pix agora": a cobrança só sai depois do "sim".
       if (p.pagamento === 'pix' && !f.includes('?') && (/\b(?:mand\w*|envi\w*|gera\w*)\b.*\b(?:chave|codigo|valor|cobranca)\b/.test(n) && !/\bcomprovante\b/.test(n) || /\bcomprovante\b.*\bte avis\w*/.test(n))) return true;
-      return /\b(?:confere|confira|conferir|confirm\w*|tudo certo|certinho|posso (?:anotar|fechar|mandar))\b|^(?:es)?ta certo$|\bendereco\b.*\bta certo$/.test(n) && (f.includes('?') || /^(?:confere|confira|deixa eu|vou|so (?:me |para |pra |falta |preciso )?)/.test(n)); };
+      return /\b(?:confere|confira|conferir|confirm\w*|tudo certo|certinho|posso (?:anotar|fechar|mandar|seguir)|pode ser assim|bom assim)\b|^(?:es)?ta certo$|\bendereco\b.*\bta certo$/.test(n) && (f.includes('?') || /^(?:confere|confira|deixa eu|vou|so (?:me |para |pra |falta |preciso )?)/.test(n)); };
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !sobra(f)).join(' ')).join('\n')).join('')
       .replace(/,\s*(?:t[áa]|est[áa]) (?:certo|bom|ok)\s*\?/gi, '.').replace(/^[^\p{L}\p{N}[]+\n/u, '').replace(/\n{3,}/g, '\n\n').trim(); // "..., tá certo? Tudo certo?" e emoji sozinho no começo
     const pergunta = limpo.split(/(?<=[.!?])\s+|\n+|\]\]/).some(f => f.includes('?') && !SO_JEITO.test(norm(f)));
@@ -158,7 +158,8 @@ globalThis.Bot = (() => {
   }
   const ficouAssim = (era, p, v) => {
     const itens = v.linhas.map(x => `${x.qtd}x ${x.nome}${x.obs ? ` (${x.obs})` : ''}`).join(', '), onde = x => JSON.stringify([x.tipo, x.endereco, x.bairro, x.referencia, x.cliente]);
-    return [JSON.stringify(era.itens) !== JSON.stringify(p.itens) && `Certo, ficou assim: ${itens}.`, onde(era) !== onde(p) && (p.tipo === 'entrega' ? `Entrega em ${[p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', ')}.` : `Retirada na pizzaria, em nome de ${p.cliente}.`), p.obs && p.obs !== era.obs && `Anotei também: ${p.obs}.`].filter(Boolean).join('\n');
+    const lista = x => JSON.stringify(validar(x, {}).linhas);
+    return [lista(era) !== lista(p) && `Certo, ficou assim: ${itens}.`, onde(era) !== onde(p) && (p.tipo === 'entrega' ? `Entrega em ${[p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', ')}.` : `Retirada na pizzaria, em nome de ${p.cliente}.`), era.pagamento && era.pagamento !== p.pagamento && p.pagamento && `Pagamento: ${PAG[p.pagamento].toLowerCase()}.`, p.obs && p.obs !== era.obs && `Anotei também: ${p.obs}.`].filter(Boolean).join('\n');
   };
   // Na retirada, sai a frase que pede o endereço ou fala da entrega, e entra a que pede o que falta.
   function semEndereco(texto, v, p) {
@@ -517,7 +518,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     return msgs;
   }
   const naoMudou = (c, cfg, porque) => `${porque} Seu pedido continua como estava, com o total de *${brl(validar(c.pedido, cfg).total)}*.`;
-  const ALTERADO = (c, v) => `Anotei a mudança! 🧡 O total passa a ser *${brl(v.total)}*.\n\nComo seu pedido já tinha sido confirmado, a equipe vai ver se ainda dá tempo de mudar. Eu te aviso por aqui.${c.pedido.pagamento === 'pix' && c.altera.pedido.pagamento === 'pix' && v.total > c.altera.total ? '\n\nPor enquanto não pague nada a mais: se der certo, eu mando só a diferença.' : ''}`;
+  const ALTERADO = (c, v) => `Anotei a mudança! 🧡 O total ${v.total === c.altera.total ? 'continua' : 'passa a ser'} *${brl(v.total)}*.\n\nComo seu pedido já tinha sido confirmado, a equipe vai ver se ainda dá tempo de mudar. Eu te aviso por aqui.${c.pedido.pagamento === 'pix' && c.altera.pedido.pagamento === 'pix' && v.total > c.altera.total ? '\n\nPor enquanto não pague nada a mais: se der certo, eu mando só a diferença.' : c.altera.pedido.pagamento === 'pix' && c.pedido.pagamento !== 'pix' ? '\n\nSe ainda não pagou o Pix, espere a resposta da equipe. Se já pagou, me avisa.' : ''}`;
 
   /** Outro pedido na mesma conversa: a IA lê só daqui para a frente, para não juntar com o anterior. O endereço continua. */
   function abrirOutro(c, desde) {
@@ -572,6 +573,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // "Cancela a coca" muda o pedido; "cancela" ou "cancela o pedido" é com uma pessoa. "Coloquei o endereço errado" também é mudança.
     const cancela = CANCELA.test(t) && !c.pedido.itens.some(x => norm(x.nome).split(' ').some(y => y.length > 3 && t.includes(y)));
     if (cancela || PROBLEMA.test(t) && !(CORRIGE.test(t) && !/\b(?:veio|chegou|recebi|mandaram)\b/.test(t))) return r(cancela || /\b(?:atendente|humano|gerente|falar|conversar)\b/.test(t) ? 'Certo! Vou chamar uma pessoa da equipe para ver isso com você. É só um pouquinho.' : 'Sinto muito por isso. Vou chamar uma pessoa da equipe para resolver com você.', `Depois do pedido confirmado, o cliente disse: "${novas.map(m => m.texto).join(' ').slice(0, 200)}"`);
+    if (/\b(?:descontos?|cento|encomendas?)\b/.test(t)) return r('Isso é com uma pessoa da equipe. Vou chamar alguém para ver com você. É só um pouquinho.', `Depois do pedido confirmado, o cliente pediu: "${novas.map(m => m.texto).join(' ').slice(0, 200)}"`);
     if (novas.every(m => m.midia && /^\[(?:Imagem|Documento)\]$/.test(m.texto))) return r('Recebi, obrigado! Se for o comprovante, a equipe confere.\n\nSe for algum problema com o pedido, me conta aqui.');
     if (SO_VALEU.test(t)) return r(/obrigad|brigad|obg|valeu|vlw/.test(t) ? 'Por nada! 🧡 Qualquer coisa, é só chamar.' : 'Combinado! 🧡 Qualquer coisa, é só chamar.');
     if (c.pedido.pagamento === 'pix' && PEDE_PIX.test(t) && !JA_PAGOU.test(t) && /\b(?:manda\w*|envia\w*|qual|cade|nao (?:recebi|chegou|veio)|de novo|copia)\b/.test(t) && mensagemPix(c.valorPix ?? validar(c.pedido, cfg).total, cfg)) return { ...r('Claro! Vou mandar o Pix de novo aqui embaixo, já com o valor.'), pix: c.valorPix ?? validar(c.pedido, cfg).total };
@@ -624,6 +626,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       // Campo vazio que a IA deixou de fora conta igual ao vazio escrito.
       p.itens = p.itens.map(i => i && typeof i === 'object' ? { nome: '', categoria: '', tamanho: '', segundoSabor: '', borda: '', obs: '', ...i } : i);
       mistoPeloNome(c, p); mistoSemRepetir(p); adicionalRepetido(p);
+      // "Bacon (no X-Egg)": a IA às vezes esquece em qual lanche vai ao reescrever a lista.
+      for (const x of p.itens) if (x?.categoria === 'Adicionais' && !x.obs) x.obs = c.pedido.itens.find(y => y.categoria === 'Adicionais' && norm(y.nome) === norm(x.nome) && y.obs && p.itens.some(z => z !== x && z?.nome && norm(y.obs).includes(norm(z.nome))))?.obs ?? '';
       if (mudouParaEntrega(c, cfg, r?.pedido)) p = { ...p, tipo: 'entrega', bairro: p.bairro || (p.endereco ? CASA : '') };
       if (vemBuscar(c, cfg, p)) p = { ...p, tipo: 'retirada', endereco: '', referencia: '', bairro: '' };
       if (p.tipo === 'retirada' && p.pagamento === 'pix' && pagaLa(c)) p = { ...p, pagamento: null };
@@ -744,6 +748,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       const resto = texto.replace(/\[\[COMANDA\]\]/g, '\n\n').split(/\n+|(?<=[.!?])\s+/).filter(f => norm(f) && !(f.includes('?') && CONFIRMA.test(norm(f)))).join(' ').trim();
       if (resto && (texto.includes('[[COMANDA]]') || c.lembrado === c.mostrada)) texto = resto;
     }
+    // Mudança em pedido confirmado: a IA ora prometia, ora dizia que não dava. Quem decide é a equipe.
+    if (c.altera && v.completo && !jaVista) texto = 'Posso pedir essa mudança para a equipe, que vê se ainda dá tempo. Ficaria assim:\n\n[[COMANDA]]\n\nTudo certo?';
     if (v.mostravel) {
       // A pergunta do pagamento vai depois da comanda: a da IA, antes dela, repetiria.
       if (!texto.includes('[[COMANDA]]') && !jaVista && !v.completo && !p.pagamento) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !/\b(?:pagar|pagamento|pix|cartao|dinheiro)\b/.test(norm(f))).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
