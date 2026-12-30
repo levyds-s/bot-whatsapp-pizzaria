@@ -41,6 +41,10 @@ async function montar(vars = {}) {
     const corpo = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: numero }, messages: [{ from: FONE, id: id ?? 'm' + ++t.seq, ...(typeof m === 'string' ? { type: 'text', text: { body: m } } : m) }] } }] }] });
     return t.mf.dispatchFetch('https://bot.test/', { method: 'POST', body: corpo, headers: { 'x-hub-signature-256': 'sha256=' + crypto.createHmac('sha256', segredo).update(corpo).digest('hex') } });
   };
+  t.pedidoDe = async (from, texto) => {
+    const corpo = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: NUM }, messages: [{ from, id: 'o' + ++t.seq, type: 'text', text: { body: texto } }] } }] }] });
+    return { method: 'POST', body: corpo, headers: { 'x-hub-signature-256': 'sha256=' + crypto.createHmac('sha256', 's').update(corpo).digest('hex') } };
+  };
   t.pc = async (respostas = [], chave = 'c') => { const r = await t.mf.dispatchFetch('https://bot.test/comanda/tarefas', { method: 'POST', body: JSON.stringify({ respostas }), headers: { authorization: 'Bearer ' + chave } }); return r.status === 200 ? (await r.json()).tarefas : r.status; };
   // App novo: troca também conversas, comandos do atendente e configurações.
   t.app = async (extra = {}) => { const r = await t.mf.dispatchFetch('https://bot.test/comanda/tarefas', { method: 'POST', body: JSON.stringify({ respostas: [], conversas: { desde: 0 }, ...extra }), headers: { authorization: 'Bearer c' } }); return r.json(); };
@@ -281,6 +285,26 @@ const testes = {
       ws.send(JSON.stringify({ id: outra.id, texto: JSON.stringify(R()) })); await ate(() => t.disse('Total: R$ 32,00'), 'comanda');
       ws.close(); await espera(100);
     }
+  }],
+  'IA local pensa durante a pausa: resposta só no fim dela, com o cadastro, e pedaços viram uma resposta': [{ IA_KEY: 'i', PENSAR_CEDO: 'sim', JUNTAR_MS: '2000', CEDO_MS: '200' }, async t => {
+    const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket, veio = []; ws.accept();
+    ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); if (!p.mensagens) return; veio.push({ ...p, em: Date.now() }); ws.send(JSON.stringify({ id: p.id, texto: JSON.stringify(R()) })); });
+    await t.meta('quero uma calabresa G'); const t0 = Date.now();
+    const cli = await t.pega('/bot/cliente'); assert.equal(veio.length, 0); // sem o cadastro ainda não pergunta
+    await t.pc([{ id: cli.id, status: 200, corpo: { endereco: 'Rua 77, 7', referencia: '', bairro: '' } }]);
+    await ate(() => veio.length === 1, 'pergunta na pausa', 1200); assert(Date.now() - t0 < 1700); assert(JSON.stringify(veio[0]).includes('Rua 77, 7'));
+    await espera(300); assert.equal(t.saiu.length, 0); // a resposta já existe, mas o cliente ainda pode escrever
+    await t.meta('com borda não, só ela'); const t1 = Date.now();
+    await ate(() => t.disse('Total: R$ 32,00'), 'comanda'); assert(Date.now() - t1 >= 1800);
+    assert.equal(veio.length, 2); assert(veio[1].em - t1 < 1200); assert(JSON.stringify(veio[1].mensagens).includes('só ela')); assert.equal(t.saiu.filter(m => m.text?.body.includes('Total')).length, 1);
+    ws.close();
+  }],
+  'IA local ocupada: não começa cedo': [{ IA_KEY: 'i', PENSAR_CEDO: 'sim', JUNTAR_MS: '1500', CEDO_MS: '100', COMANDA_KEY: '' }, async t => {
+    const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket, veio = []; ws.accept();
+    ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); if (p.mensagens) veio.push(Date.now()); });
+    const outro = t.mf.dispatchFetch('https://bot.test/', await t.pedidoDe('558899991111', 'uma mista M')); await outro; await ate(() => veio.length === 1, 'primeiro cliente');
+    const t0 = Date.now(); await t.meta('uma calabresa G'); await ate(() => veio.length === 2, 'segundo cliente'); assert(veio[1] - t0 >= 1400);
+    ws.close();
   }],
   '"digitando..." não segura a IA e nunca sai depois da resposta': async t => {
     t.lida = 1500; t.respostas.push(R({ resposta: 'Anotei!' })); const t0 = Date.now(); await t.meta('uma calabresa G');
