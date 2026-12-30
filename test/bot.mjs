@@ -82,4 +82,5 @@ await t('resposta só com o que mudou: junta ao pedido e monta o resumo',async()
   await responder(c,{},fila(curta({itens:[{nome:'Mista',tamanho:'P',qtd:1}]})));
   assert.equal(c.pedido.itens.length,1);assert(c.resumo.includes('Mista'));assert(c.resumo.includes('antes era 1x Pizza Calabresa'));
   await responder(c,{},fila(curta({},{clienteConfirmou:true})));assert.equal(c.estado,'conferir')});
+await t('frase cortada antes da comanda',async()=>{const c=conv('quero');await responder(c,{},fila(R({resposta:'Anotei! O total ficou em [[COMANDA]]. Vai ser no Pix?'})));const x=c.msgs.at(-1).texto;assert(!/total ficou/i.test(x));assert(!/\n\.|^\./m.test(x));assert(x.includes('Vai ser no Pix?'))});
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');

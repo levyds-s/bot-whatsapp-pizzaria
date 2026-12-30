@@ -28,6 +28,7 @@ const MUDANCAS = `RESPONDA SÓ COM UM JSON, em uma linha só e sem espaços sobr
 - "tipo": se o cliente já disse o que quer ou o endereço e não falou em buscar, é "entrega".
 - Nome ("cliente") só na retirada: na entrega, nunca peça.
 - "clienteConfirmou": true só se a última mensagem confirma a comanda mostrada sem mudar nada. Se ele mudar algo (até o pagamento), é false e a comanda é mostrada de novo.
+- Não pergunte de novo o que já está no "Pedido até agora", como o pagamento ou o endereço.
 - Antes de o cliente confirmar a comanda, nunca diga que o pedido foi anotado ou que já vai para a cozinha.
 - "atencao": só o que o atendente precisa saber e não está no pedido, em uma frase curta (pressa, dúvida, combinado). Quase sempre fica de fora.`;
 

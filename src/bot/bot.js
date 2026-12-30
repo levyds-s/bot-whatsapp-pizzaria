@@ -364,7 +364,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (v.completo && r.clienteConfirmou === true && jaVista) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg)); return r; }
     if (c.estado === 'conferir' && jaVista) { dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim()); return r; }
     c.estado = 'bot';
-    let texto = r.resposta.trim();
+    // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
+    let texto = r.resposta.trim().replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:]+/g, '$1');
     if (v.mostravel) {
       if (!texto.includes('[[COMANDA]]') && !jaVista) texto += '\n\n[[COMANDA]]\n\n' + (v.completo ? 'Tudo certo?' : 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?');
       if (texto.includes('[[COMANDA]]')) c.mostrada = marca(p);
