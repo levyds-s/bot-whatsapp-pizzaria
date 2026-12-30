@@ -70,7 +70,7 @@ export class Conversa extends DurableObject {
     if (this.env.COMANDA_KEY) await this.env.FILA.getByName('loja').publicar({ nome, n: Math.max(Date.now(), (n ?? 0) + 1), apagada: true }).catch(e => console.error('O app não soube que a conversa acabou:', e.message));
   }
   #dizer(texto) { this.s.c.msgs.push({ de: 'bot', texto, hora: Date.now() }); this.#mandar({ texto }); }
-  #mandar(...m) { this.s.saida.push(...m); this.s.prazos.enviar = Date.now(); }
+  #mandar(...m) { for (const x of m) if (x.pix && !x.pix.teste) this.s.cobrado = x.texto; this.s.saida.push(...m); this.s.prazos.enviar = Date.now(); }
   #nota(texto) { if (this.teste) this.#mandar({ texto: `_[teste] ${texto}_` }); }
   #pessoa(motivo, fala) {
     this.s.c.estado = 'atendente'; this.s.c.motivo = motivo;
@@ -98,6 +98,7 @@ export class Conversa extends DurableObject {
     s.ultima = agora;
     s.prazos.apagar = agora + APAGAR_APOS;
     if (falso) await this.#pedidoFalso();
+    else if (comando === '#pix') await this.#pixDeTeste();
     else if (recomeca) this.#nota('Conversa nova. Pode escrever como cliente.');
     else if (lida) {
       s.c.msgs.push({ de: 'cliente', hora: agora, ...lida, ...(lida.midia && { id: m.id }) });
@@ -140,7 +141,7 @@ export class Conversa extends DurableObject {
         c.motivo = '';
         if (s.fechado) {
           // O pedido anterior já foi fechado na comanda: o próximo é outro.
-          s.pedidoId = crypto.randomUUID(); s.enviado = ''; c.mostrada = '';
+          s.pedidoId = crypto.randomUUID(); s.enviado = ''; s.cobrado = ''; c.mostrada = '';
           if (s.fechado === 'confirmado') c.pedido = Bot.nova().pedido;
           s.fechado = ''; c.estado = 'bot';
         } else if (s.enviado && s.enviado === JSON.stringify(c.pedido) && !s.recusadoPelaComanda) c.estado = 'conferir'; // ainda espera a equipe
@@ -157,6 +158,33 @@ export class Conversa extends DurableObject {
     s.feitos = [...s.feitos, id].slice(-50);
     await this.#salvarEPublicar();
     return { ok: true };
+  }
+
+  /** O cartão do Pix não serviu: manda só o código, antes do que ainda falta sair. */
+  #pixEmTexto(texto, erro, primeiro = false) {
+    const resto = primeiro ? this.s.saida.splice(0) : [];
+    this.#mandar({ texto });
+    this.#nota(`O WhatsApp não aceitou o cartão do Pix (erro ${erro ?? 'desconhecido'}), então mandei o código em texto.`);
+    this.s.saida.push(...resto);
+  }
+
+  /** A Meta aceitou a mensagem e avisou depois que ela não chegou. Só importa para o cartão do Pix. */
+  async naoChegou({ id, erro }) {
+    const s = this.s, cartao = s?.cartoes?.find(x => x.id === id);
+    if (!cartao) return;
+    s.cartoes = s.cartoes.filter(x => x !== cartao);
+    console.error('O cartão do Pix não chegou', erro);
+    this.#pixEmTexto(cartao.texto, erro);
+    await this.#salvar();
+  }
+
+  /** #pix: mostra a cobrança de R$ 0,01 sem fazer pedido. */
+  async #pixDeTeste() {
+    await this.#atualizarCardapio();
+    const m = Bot.mensagemPix(1, casa(this.env, '', this.app));
+    if (!m) return this.#nota('A chave Pix está vazia ou em um formato que não reconheci. Confira no app, na aba Responder.');
+    this.#mandar({ texto: m.texto, pix: { ...m.pix, ref: crypto.randomUUID(), teste: true } });
+    this.#nota('Cobrança de teste de R$ 0,01. Cole no app do banco e confira o nome e o valor. Não precisa pagar.');
   }
 
   /** Arquivo que o cliente mandou, pelo id da mensagem. */
@@ -237,6 +265,8 @@ export class Conversa extends DurableObject {
       if (r === 'tentar' && (m.vezes = (m.vezes ?? 0) + 1) < 4) { s.prazos.enviar = Date.now() + 5000 * m.vezes; return; }
       if (this.s !== s) return; // encerrada pelo app no meio do envio
       s.saida.shift();
+      if (m.wamid) s.cartoes = [...(s.cartoes ?? []), { id: m.wamid, texto: m.texto }].slice(-5);
+      if (m.pix && r !== 'ok') this.#pixEmTexto(m.texto, m.erro, true);
       const fala = m.ref && s.c.msgs.find(x => x.id === m.ref);
       if (fala) fala.envio = r === 'ok' ? 'enviada' : 'falhou';
       await this.ctx.storage.put('s', this.s); // o que já saiu não se repete
@@ -276,6 +306,7 @@ export class Conversa extends DurableObject {
     }
 
     const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c), antes = copia.msgs.length;
+    copia.cobrado = s.cobrado ?? ''; // só a cobrança que já saiu; a que espera a loja não conta
     this.abortar = new AbortController();
     try {
       await Bot.responder(copia, cfg, local ? criarPerguntarLocal(this.env, cfg, this.abortar.signal) : criarPerguntar(this.env, cfg, this.abortar.signal));
@@ -288,10 +319,12 @@ export class Conversa extends DurableObject {
     if (velha()) return;
     s.falhas = 0;
     s.c = copia;
-    const falas = copia.msgs.slice(antes).flatMap(m => m.tipo === 'cardapio' ? m.fotos.map(f => ({ imagem: `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg` })) : [{ texto: m.texto }]);
+    const falas = copia.msgs.slice(antes).flatMap(m => m.tipo === 'cardapio' ? m.fotos.map(f => ({ imagem: `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg` })) : [{ texto: m.texto, ...(m.pix && { pix: { ...m.pix, ref: crypto.randomUUID() } }) }]);
 
     if (copia.estado === 'atendente') { this.#mandar(...falas); return this.#pessoa(copia.motivo); }
     const v = Bot.validar(copia.pedido, cfg), pedido = JSON.stringify(copia.pedido);
+    // O cliente repetiu o "sim" enquanto a loja não respondeu: a cobrança que já está esperando sai depois.
+    if (s.retida && pedido === s.enviado && falas.some(f => f.pix)) { copia.msgs.length = antes; return; }
     // Vai à comanda quando o cliente confirma, e de novo se ele mudar algo depois (até o pagamento).
     if (copia.estado !== 'conferir' || !v.completo || pedido === s.enviado) return this.#mandar(...falas);
     this.#aComanda(falas, v.total);

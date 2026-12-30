@@ -51,6 +51,27 @@ await t('mensagens com respiro',async()=>{const c=conv('x');await responder(c,{}
 await t('acréscimo informa só o novo total',async()=>{const c=conv('uma calabresa G');const p=P({endereco:'',bairro:'',pagamento:null});await responder(c,{},fila(R({resposta:'Me passa a rua e o número.',pedido:p})));assert(c.msgs.at(-1).texto.includes('*R$ 31,00* mais a entrega'));const b={...p,itens:[{...p.itens[0],borda:'cheddar'}]};await responder(c,{},fila(R({resposta:'Coloquei a borda. Fica em [[TOTAL]].',pedido:b})));const m=c.msgs.at(-1).texto;assert(m.includes('R$ 37,00'));assert.equal(m.match(/R\$/g).length,1);await responder(c,{},fila(R({resposta:'E o endereço?',pedido:b})));assert.equal(c.msgs.at(-1).texto,'E o endereço?')});
 await t('comanda do cliente tem um valor só, com tudo somado',()=>{const p=P({pagamento:'cartao',itens:[{nome:'Bauru',qtd:2},{nome:'Pitchulinha'}]});const cfg={cartao:'1,00'};const m=Bot.comanda(p,validar(p,cfg));assert.equal(m.match(/R\$/g).length,1);assert(m.includes('Total: R$ 38,00'))});
 await t('tamanhos do app fora das pizzas e borda por tamanho',()=>{const antes=CARDAPIO;try{globalThis.CARDAPIO={bairros:antes.bairros,itens:[{nome:'Suco',categoria:'Bebidas',precos:{'300ML':500,'500ML':700}},{nome:'Mista',categoria:'Pizzas',precos:{P:2000,G:3000}},{nome:'Doce',categoria:'Pizzas',precos:{P:2500}},{nome:'Borda cheddar',categoria:'Bordas',precos:{P:400,G:800}}]};const V=i=>validar(P({tipo:'retirada',itens:[i]}));assert.equal(V({nome:'Suco',tamanho:'500ml'}).total,700);assert(V({nome:'Suco'}).erros[0].includes('300ML, 500ML'));assert.equal(V({nome:'Mista',tamanho:'G',borda:'cheddar'}).total,3800);assert.equal(V({nome:'Mista',tamanho:'G',segundoSabor:'Doce'}).erros.length,1)}finally{globalThis.CARDAPIO=antes}});
+await t('código Pix igual ao exemplo do manual do Banco Central',()=>{
+  assert.equal(Bot.codigoPix({chave:'123e4567-e12b-12d1-a456-426655440000',nome:'Fulano de Tal',cidade:'BRASILIA'}),'00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D');
+  const c=Bot.codigoPix({chave:'loja@exemplo.com',valor:3250,nome:'Pizzaria São João do Sertão Grande'});assert(c.includes('540532.50'));assert(c.includes('5925Pizzaria Sao Joao do Sert'));
+  for(const valor of [0,-1,1.5,NaN,null])assert.equal(Bot.codigoPix({chave:'loja@exemplo.com',valor}),'')});
+await t('chave Pix: aceita os formatos certos e recusa os duvidosos',()=>{const k=Bot.chavePix;
+  assert.equal(k('(88) 99999-0000'),'+5588999990000');assert.equal(k('+55 88 99999-0000'),'+5588999990000');assert.equal(k('88999991234'),'+5588999991234');assert.equal(k('5588999990000'),'+5588999990000');
+  assert.equal(k('529.982.247-25'),'52998224725');assert.equal(k('52998224725'),'52998224725');assert.equal(k('11.222.333/0001-81'),'11222333000181');assert.equal(k('12.ABC.345/01DE-35'),'12ABC34501DE35');
+  assert.equal(k('Loja@Exemplo.com'),'loja@exemplo.com');
+  for(const x of ['','chave-teste','loja@pix','529.982.247-26','111.111.111-11','11222333000180','88999990000 (Ana)','88999990079'])assert.equal(k(x),'',x)});
+const PIX={pix:'loja@exemplo.com'},codigos=c=>c.msgs.filter(m=>m.tipo==='pix').map(m=>m.texto);
+const diz=async(c,texto,...r)=>{c.msgs.push({de:'cliente',texto});await responder(c,PIX,fila(...r))};
+await t('cobrança: código sozinho, com o total, só depois do sim',async()=>{const c=conv('quero');await responder(c,PIX,fila(R()));assert.equal(codigos(c).length,0);
+  await diz(c,'sim',R({clienteConfirmou:true}));assert.equal(c.msgs.at(-1).texto,Bot.codigoPix({chave:PIX.pix,valor:4000}));assert(c.msgs.at(-2).texto.includes('R$ 40,00'));
+  await diz(c,'ok',R({resposta:'De nada!',clienteConfirmou:true}));assert.equal(codigos(c).length,1);
+  await diz(c,'já fiz o pix',R({resposta:'Vou conferir!'}));assert.equal(codigos(c).length,1);
+  await diz(c,'manda o código de novo',R({resposta:'Aqui:'}));assert.equal(codigos(c).length,2);
+  await diz(c,'põe mais uma',R({pedido:P({itens:[{nome:'Calabresa',tamanho:'G',qtd:2}]})}));assert.equal(codigos(c).length,2);
+  await diz(c,'sim',R({clienteConfirmou:true,pedido:P({itens:[{nome:'Calabresa',tamanho:'G',qtd:2}]})}));assert.equal(codigos(c).at(-1),Bot.codigoPix({chave:PIX.pix,valor:7100}));assert(c.msgs.at(-2).texto.includes('não pague este'));
+  await diz(c,'vou no dinheiro',R({clienteConfirmou:true,pedido:P({pagamento:'dinheiro',trocoPara:0,itens:[{nome:'Calabresa',tamanho:'G',qtd:2}]})}));assert.equal(codigos(c).length,3);assert(c.msgs.at(-1).texto.includes('desconsiderar'))});
+await t('sem Pix não há cobrança, e a IA não escreve código',async()=>{const c=conv('x'),D=o=>R({pedido:P({pagamento:'dinheiro',trocoPara:0}),...o});await responder(c,PIX,fila(D()));await diz(c,'sim',D({clienteConfirmou:true}));assert.equal(codigos(c).length,0);
+  const d=conv('x'),f=fila(R({resposta:'00020126 br.gov.bcb.pix'}),R({resposta:'Veja:'}));await responder(d,PIX,f);assert.equal(f.n,2);assert(!d.msgs.at(-1).texto.includes('bcb'))});
 await t('mensagem simples responde na hora, sem a IA',async()=>{
   const usa=async(c,cfg={},r=R({resposta:'da IA',pedido:c.pedido}))=>{const f=fila(r,r);await responder(c,cfg,f);return f.n};
   const aberto={hora:'19:00',dia:'sexta-feira'};

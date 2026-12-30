@@ -12,7 +12,7 @@ export function casa(env, cadastro, app = null, agora = new Date()) {
   return {
     dia: teste ? app?.dia || 'sexta-feira' : p.weekday, hora: teste ? app?.hora || '20:00' : `${p.hour}:${p.minute}`,
     // O que está no app vale mais do que o painel do Cloudflare.
-    cartao: String((app?.taxaCartao ?? CARDAPIO.taxaCartao ?? 100) / 100), pix: app?.pix || env.CHAVE_PIX || '', falta: app ? app.falta : env.ACABOU || '',
+    cartao: String((app?.taxaCartao ?? CARDAPIO.taxaCartao ?? 100) / 100), pix: app?.pix || env.CHAVE_PIX || '', pixNome: env.PIX_NOME || '', pixCidade: env.PIX_CIDADE || '', falta: app ? app.falta : env.ACABOU || '',
     horario: app?.horario || '', tempo: app?.tempo || '', extra: EXTRA + (app?.extra ? `\n- ${app.extra}` : ''), cadastro: cadastro || '',
   };
 }

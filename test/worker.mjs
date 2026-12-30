@@ -31,7 +31,8 @@ async function montar(vars = {}) {
       if (m.status === 'read') { if (t.lida) await espera(t.lida); t.lidaEm = Date.now(); return Response.json({ success: true }); }
       if (t.metaRecusa) return Response.json({ error: { code: 131047 } }, { status: 400 });
       if (t.metaFalha-- > 0) return Response.json({ error: { code: 1 } }, { status: 500 });
-      t.saiu.push(m); return Response.json({});
+      if (t.pixRecusa && m.interactive) return Response.json({ error: { code: 131009 } }, { status: 400 });
+      t.saiu.push(m); return Response.json({ messages: [{ id: 'wamid.' + t.saiu.length }] });
     },
   }, { name: 'ia', modules: true, compatibilityDate: '2026-12-01', script: `import { WorkerEntrypoint } from 'cloudflare:workers';
     export class IA extends WorkerEntrypoint { async run(modelo, e) { if (e.language !== 'pt' || atob(e.audio) !== 'ogg') throw new Error('áudio errado'); return { text: ' quero uma calabresa grande, rua nove, 120 ' }; } }
@@ -198,6 +199,27 @@ const testes = {
     t.respostas.push(R(), R({ clienteConfirmou: true }), R({ clienteConfirmou: true })); await t.meta('no pix'); await espera(900); await t.meta('sim');
     const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => t.disse('Chave Pix: *loja@pix*'), 'pix');
   },
+  'cobrança Pix: sai sozinha, depois da loja, e um "sim" repetido não adianta nem duplica': [{ CHAVE_PIX: 'loja@exemplo.com', AVISAR_MS: '60000' }, async t => {
+    const codigos = () => t.saiu.filter(m => m.interactive);
+    await fechar(t); const p = await t.pega('/bot/pedido');
+    t.respostas.push(R({ clienteConfirmou: true })); const n = t.claude.length; await t.meta('sim'); await ate(() => t.claude.length > n, 'pensou'); await espera(500);
+    assert(!t.disse('pedido anotado')); assert.equal(codigos().length, 0);
+    await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => codigos().length, 'código');
+    const cartao = codigos()[0].interactive, x = cartao.action.parameters;
+    assert.equal(cartao.type, 'order_details'); assert.deepEqual(x.total_amount, { value: 3200, offset: 100 }); assert.match(x.reference_id, /^[\w.-]{1,60}$/);
+    const dado = x.payment_settings[0].pix_dynamic_code; assert(dado.code.includes('540532.00')); assert.equal(dado.key_type, 'EMAIL'); assert.equal(dado.key, 'loja@exemplo.com'); assert(t.saiu.indexOf(t.disse('pedido anotado')) < t.saiu.indexOf(codigos()[0]));
+    t.respostas.push(R({ resposta: 'Por nada!', clienteConfirmou: true })); await t.meta('obrigado'); await ate(() => t.disse('Por nada!'), 'resposta'); await espera(300); assert.equal(codigos().length, 1);
+  }],
+  'cobrança Pix: se a Meta recusa o cartão, o código vai em texto, uma vez': [{ CHAVE_PIX: 'loja@exemplo.com' }, async t => {
+    const codigos = () => t.saiu.filter(m => m.text?.body.startsWith('000201')), cartoes = () => t.saiu.filter(m => m.interactive);
+    t.pixRecusa = true; await t.meta('#pix'); await ate(() => t.disse('Cobrança de teste'), 'nota'); assert.equal(codigos().length, 1); assert(codigos()[0].text.body.includes('54040.01')); assert(t.disse('erro 131009'));
+    // Aceita na hora, mas avisa depois que não chegou.
+    t.pixRecusa = false; await t.meta('#pix'); await ate(() => cartoes().length, 'cartão'); await espera(200); assert.equal(codigos().length, 1);
+    const id = 'wamid.' + (t.saiu.indexOf(cartoes()[0]) + 1), corpo = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: NUM }, statuses: [{ id, status: 'failed', recipient_id: FONE, errors: [{ code: 2040 }] }] } }] }] });
+    for (let i = 0; i < 2; i++) assert.equal((await t.mf.dispatchFetch('https://bot.test/', { method: 'POST', body: corpo, headers: { 'x-hub-signature-256': 'sha256=' + crypto.createHmac('sha256', 's').update(corpo).digest('hex') } })).status, 200);
+    await ate(() => codigos().length === 2, 'código em texto'); await espera(300); assert.equal(codigos().length, 2); assert.equal(t.claude.length, 0);
+  }],
+  '#pix sem chave avisa': async t => { await t.meta('#pix'); await ate(() => t.disse('chave Pix está vazia'), 'nota'); assert(!t.saiu.some(m => m.interactive)); },
   'app: comprovante abre com a chave, e encerrar tira a conversa': async t => {
     t.respostas.push(R({ resposta: 'Vi!' })); await t.meta({ type: 'image', image: { id: 'foto1', mime_type: 'image/jpeg' } }, { id: 'wamid.1=' });
     await ate(() => t.disse('Vi!'), 'resposta'); const v = await t.conversa(); assert.equal(v.msgs[0].midia, 'image/jpeg'); assert(!JSON.stringify(v).includes('foto1'));

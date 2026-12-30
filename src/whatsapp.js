@@ -19,14 +19,25 @@ const chamar = (env, etapa, caminho, corpo) => medir(etapa, () => fetch(`${GRAPH
   signal: AbortSignal.timeout(20_000),
 }));
 
-/** Envia { texto } ou { imagem }. Devolve 'ok', 'tentar' (falha passageira) ou 'desistir'. */
+// Cartão de cobrança do WhatsApp, com o total e o botão de copiar o código.
+// A documentação da Meta fala em Pix dinâmico, de banco; o nosso é estático. Se ela recusar, o código vai em texto.
+const cartaoPix = ({ texto, pix }) => ({ recipient_type: 'individual', type: 'interactive', interactive: {
+  type: 'order_details', body: { text: 'Seu pedido na Pizzaria Crislanne 🍕\nCopie o código e pague no app do seu banco.' },
+  action: { name: 'review_and_pay', parameters: {
+    reference_id: pix.ref, type: 'physical-goods', payment_type: 'br', currency: 'BRL', total_amount: { value: pix.total, offset: 100 },
+    payment_settings: [{ type: 'pix_dynamic_code', pix_dynamic_code: { code: texto, merchant_name: pix.nome, key: pix.chave, key_type: pix.tipoChave } }],
+  } },
+} });
+
+/** Envia { texto }, { imagem } ou { texto, pix }. No cartão do Pix, guarda em m o id da mensagem ou o erro da Meta. Devolve 'ok', 'tentar' (falha passageira) ou 'desistir'. */
 export async function enviar(env, numeroId, para, m) {
-  const corpo = m.imagem ? { type: 'image', image: { link: m.imagem } } : { type: 'text', text: { body: m.texto.slice(0, 4096) } };
+  const corpo = m.pix ? cartaoPix(m) : m.imagem ? { type: 'image', image: { link: m.imagem } } : { type: 'text', text: { body: m.texto.slice(0, 4096) } };
   try {
-    const r = await chamar(env, m.imagem ? 'meta-foto' : 'meta-texto', `${numeroId}/messages`, { to: para, ...corpo });
-    if (r.ok) return 'ok';
+    const r = await chamar(env, m.pix ? 'meta-pix' : m.imagem ? 'meta-foto' : 'meta-texto', `${numeroId}/messages`, { to: para, ...corpo });
+    if (r.ok) { if (m.pix) m.wamid = (await r.json().catch(() => null))?.messages?.[0]?.id; return 'ok'; }
     const e = (await r.json().catch(() => null))?.error;
     console.error('A Meta recusou o envio', r.status, e?.code);
+    if (m.pix) m.erro = e?.code ?? r.status;
     return r.status === 429 || r.status >= 500 ? 'tentar' : 'desistir';
   } catch (e) {
     console.error('Sem resposta da Meta', e.name);

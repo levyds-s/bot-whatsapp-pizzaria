@@ -22,6 +22,47 @@ globalThis.Bot = (() => {
     const foram = new Set(c.msgs.flatMap(m => m.fotos ?? []));
     return pedidas.filter(f => !foram.has(f));
   }
+  // ---- Pix copia e cola (BR Code estático do Banco Central) ----
+  const digito = (s, pesos) => { const r = pesos.reduce((a, p, i) => a + p * (s.charCodeAt(i) - 48), 0) % 11; return r < 2 ? 0 : 11 - r; };
+  const confere = (s, pesos) => { const n = pesos.length, d1 = digito(s, pesos.slice(1)), d2 = digito(s, pesos); return !/^(.)\1+$/.test(s) && s.slice(n - 1) === `${d1}${d2}`; };
+  const cpfOk = s => confere(s, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const cnpjOk = s => confere(s, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  /** Chave no formato do Banco Central, ou '' se não dá para ter certeza de qual é. */
+  function chavePix(texto) {
+    const t = String(texto ?? '').trim();
+    if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(t)) return t.toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return t.length <= 77 ? t.toLowerCase() : '';
+    const n = t.replace(/[\s().\/-]/g, '').toUpperCase();
+    if (/^\+55[1-9]\d(9\d{8}|[2-5]\d{7})$/.test(n)) return n;
+    if (/^[0-9A-Z]{12}\d{2}$/.test(n) && cnpjOk(n)) return n;
+    if (/^55[1-9]\d9\d{8}$/.test(n)) return '+' + n;
+    if (!/^\d{11}$/.test(n)) return '';
+    // 11 números servem para CPF e para celular: o jeito de escrever desempata.
+    const cpf = cpfOk(n) && !/^\(/.test(t), fone = /^(1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|[89][1-9])9/.test(n) && !/^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(t);
+    return cpf === fone ? '' : cpf ? n : '+55' + n;
+  }
+  /** Código copia e cola com o valor em centavos. '' se a chave não serve. */
+  function codigoPix({ chave, valor, nome = 'Pizzaria Crislanne', cidade = 'Ceara' }) {
+    const k = chavePix(chave);
+    if (!k || (valor !== undefined && !(Number.isInteger(valor) && valor > 0))) return '';
+    const campo = (id, v) => id + String(v.length).padStart(2, '0') + v;
+    const limpo = (s, max) => String(s).normalize('NFD').replace(/[^\x20-\x7e]/g, '').trim().slice(0, max).trim();
+    const s = campo('00', '01') + campo('26', campo('00', 'br.gov.bcb.pix') + campo('01', k)) + campo('52', '0000') + campo('53', '986')
+      + (valor ? campo('54', (valor / 100).toFixed(2)) : '') + campo('58', 'BR') + campo('59', limpo(nome, 25)) + campo('60', limpo(cidade, 15)) + campo('62', campo('05', '***')) + '6304';
+    let crc = 0xffff;
+    for (const x of s) { crc ^= x.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) crc = (crc & 0x8000 ? crc << 1 ^ 0x1021 : crc << 1) & 0xffff; }
+    return s + crc.toString(16).toUpperCase().padStart(4, '0');
+  }
+  const cobranca = (v, cfg) => codigoPix({ chave: cfg.pix, valor: v.total, nome: cfg.pixNome || undefined, cidade: cfg.pixCidade || undefined });
+  /** Mensagem de cobrança: o código e o que o cartão do WhatsApp mostra. null se a chave não serve. */
+  function mensagemPix(total, cfg) {
+    const texto = cobranca({ total }, cfg), chave = chavePix(cfg.pix);
+    if (!texto) return null;
+    const tipoChave = chave[0] === '+' ? 'PHONE' : chave.includes('@') ? 'EMAIL' : chave.length === 36 ? 'EVP' : chave.length === 11 ? 'CPF' : 'CNPJ';
+    return { de: 'bot', tipo: 'pix', texto, pix: { total, chave, tipoChave, nome: cfg.pixNome || 'Pizzaria Crislanne' }, hora: Date.now() };
+  }
+  const PEDE_PIX = /\b(pix|chave|codigo|copia e cola)\b/, JA_PAGOU = /\b(paguei|pago|feito|fiz|mandei|enviei|comprovante|transferi)\b/;
+
   // "Misto de calabresa" serve para o Misto-calabresa e para o X-Misto de calabresa: o bot pergunta qual, uma vez por sabor.
   function mistosEmDuvida(c, p) {
     const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), fala = norm(c.msgs.slice(fim + 1).map(m => m.texto).join(' '));
@@ -291,7 +332,7 @@ Nesses casos, avise com gentileza que vai chamar uma pessoa. Não prometa prazo.
 INFORMAÇÕES DA CASA
 - Horário: ${cfg.horario || 'todos os dias, menos terça, das 18h às 22h'}${cfg.hora || cfg.dia ? `. Agora: ${[cfg.dia, cfg.hora].filter(Boolean).join(', ')}. ${cfg.horario ? 'Compare com o horário: fora dele ESTÁ FECHADO, então diga o horário de funcionamento e não anote pedido' : fechado(cfg) ? 'ESTÁ FECHADO. Diga o horário de funcionamento e não anote pedido' : 'Está aberto'}` : ''}
 - Tempo de entrega: ${cfg.tempo || 'até 60 minutos, conforme a demanda'}
-- No Pix, o preparo só começa depois que o comprovante é conferido.
+- No Pix, o preparo só começa depois que o comprovante é conferido. O sistema manda a cobrança com o valor depois que o cliente confirma: nunca escreva chave nem código Pix.
 - Não atendemos ligações pelo WhatsApp.
 - Acabou hoje: ${cfg.falta || 'nada'}. O que acabou não pode ser vendido: avise e ofereça outro sabor.
 ${cfg.cadastro ? `- Este cliente já é cadastrado. Endereço: ${cfg.cadastro}. Use sem perguntar; ele confere na comanda. Se ele der outro, vale o novo.\n` : ''}${cfg.extra ? '- ' + cfg.extra : ''}
@@ -311,9 +352,12 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
 
   // Se o preço mudar no app no meio da conversa, o cliente vê o pedido de novo antes de confirmar.
   const marca = p => JSON.stringify([(v => v.subtotal + v.taxa)(validar(p, {})), p.tipo, p.cliente, p.endereco, p.referencia, p.bairro, p.obs, p.itens]);
-  const ANOTADO = (p, v, cfg) => {
+  const ANOTADO = (p, v, cfg, antes) => {
     const total = `Prontinho, pedido anotado! 🧡 O total${v.maquina ? ' no cartão' : ''} fica em *${brl(v.total)}*.`;
-    if (p.pagamento !== 'pix') return total + '\n\nJá já alguém da equipe confirma por aqui.';
+    if (p.pagamento !== 'pix') return total + (antes ? '\n\nPode desconsiderar o código Pix que mandei antes. Se já pagou, me avisa.' : '') + '\n\nJá já alguém da equipe confirma por aqui.';
+    const codigo = cobranca(v, cfg);
+    if (codigo && antes) return total + '\n\n' + (codigo === antes ? 'O Pix continua com o mesmo valor. Se você já pagou, não precisa pagar de novo.' : 'Use só este código Pix novo. Se você já pagou o anterior, *não pague este*: me avisa que a equipe acerta a diferença.') + '\n\nO comprovante é por aqui mesmo.';
+    if (codigo) return total + '\n\nVou mandar o código Pix aqui embaixo, já com o valor. É só copiar e colar no app do seu banco.\n\nDepois me manda o comprovante, que o pedido vai para o preparo.';
     return total + '\n\n' + (cfg.pix ? `Chave Pix: *${cfg.pix}*\n\nDepois é só me mandar o comprovante, que o pedido vai para o preparo.` : 'Já te mandam a chave Pix. Depois é só enviar o comprovante por aqui, que o pedido vai para o preparo.');
   };
   const CHAMAR = 'Vou chamar uma pessoa da equipe para ver isso com você, tá certo? É só um pouquinho.';
@@ -384,7 +428,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     c.resumo = [ficou ? `Quer ${ficou}${p.tipo ? `, para ${p.tipo}` : ''}${p.pagamento ? `. Pagamento: ${PAG[p.pagamento]}` : ''}.` : 'Ainda sem pedido.', ...c.notas].join(' ');
   }
   async function conversar(c, cfg, perguntar) {
-    const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + m.texto }))];
+    const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + (m.tipo === 'pix' ? '(código Pix enviado pelo sistema)' : m.texto) }))];
     const ult = turnos.at(-1);
     turnos[turnos.length - 1] = { ...ult, content: ult.content + `\n\n[SISTEMA] Pedido até agora: ${JSON.stringify(c.pedido)}. Comanda já mostrada ao cliente: ${c.mostrada && c.mostrada === marca(c.pedido) ? 'sim' : 'não'}.` };
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
@@ -413,6 +457,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       erros = [...v.erros, ...adicionalNaObs(p, c), ...adicionalInventado(c, p)];
       if (typeof r?.resposta !== 'string' || !r.resposta.trim()) erros.push('Campo "resposta" vazio');
       for (const x of valoresEstranhos(r?.resposta ?? '', v, falasCliente)) erros.push(`O valor ${brl(x)} na resposta não existe no cardápio nem na conta. Use [[COMANDA]] para totais`);
+      if (/br\.gov\.bcb|\b000201/i.test(r?.resposta ?? '')) erros.push('Não escreva código Pix: o sistema manda');
       // Cardápio escrito só pede uma correção; não é motivo para chamar uma pessoa.
       const escrito = !i && listados(r?.resposta ?? '') >= 4;
       if ((!erros.length && !escrito) || r?.atendente) break;
@@ -427,6 +472,12 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       fotos = fotosParaMandar(c, fotos, texto);
       if (texto) c.msgs.push({ de: 'bot', texto, hora: Date.now() });
       if (fotos.length) c.msgs.push({ de: 'bot', tipo: 'cardapio', fotos, texto: `(foto do cardápio: ${fotos.length < FOTOS.length ? fotos.join(', ') : 'completo'})`, hora: Date.now() });
+    };
+    // O código vai sozinho em uma mensagem, para o cliente copiar inteiro.
+    const cobrar = () => {
+      const m = p.pagamento === 'pix' && mensagemPix(v.total, cfg);
+      if (m) c.msgs.push(m);
+      c.cobrado = m ? m.texto : '';
     };
     if (alergia) { erros = []; r = { ...r, resposta: CUIDADO, atendente: 'O cliente falou de alergia ou restrição alimentar. Confira os ingredientes com ele.' }; }
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
@@ -472,10 +523,16 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     r.resposta = r.resposta.replaceAll('[[TOTAL]]', v.linhas.length ? valor : '');
     // Trocar o pagamento para o cartão antes do sim muda o total (taxa da máquina): a comanda aparece de novo.
     const jaVista = !!c.mostrada && c.mostrada === marca(p) && (c.estado === 'conferir' || !c.pedido.pagamento || v.maquina === validar(c.pedido, cfg).maquina);
+    const igual = c.estado === 'conferir' && JSON.stringify(c.pedido) === JSON.stringify(p); // já anotado, sem mudança
     c.pedido = p; c.motivo = '';
     const duvida = jaVista && v.completo && perguntou(c);
-    if (v.completo && r.clienteConfirmou === true && jaVista && !duvida) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg)); return r; }
-    if (c.estado === 'conferir' && jaVista) { dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim()); return r; }
+    // Quem já recebeu a cobrança não recebe outra só por dizer "ok".
+    if (v.completo && r.clienteConfirmou === true && jaVista && !duvida && !(igual && c.cobrado)) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg, c.cobrado)); cobrar(); return r; }
+    if (c.estado === 'conferir' && jaVista) {
+      dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim());
+      if (igual && c.cobrado && PEDE_PIX.test(novas) && !JA_PAGOU.test(novas)) cobrar(); // pediu o código de novo
+      return r;
+    }
     c.estado = 'bot';
     // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
     let texto = semFrasesErradas(r.resposta, p).replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:?]+/g, '$1');
@@ -493,5 +550,5 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
     return r;
   }
-  return { nova, validar, comanda, regras, responder, completa, brl, PAG };
+  return { nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix };
 })();
