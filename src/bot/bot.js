@@ -59,6 +59,11 @@ globalThis.Bot = (() => {
   const ALERGIA = /\b(alerg\w*|intoleran\w*|celiac\w*|gluten|lactose|anafila\w*)\b/;
   const CUIDADO = 'Como envolve alergia ou restrição alimentar, prefiro que uma pessoa da equipe confirme os ingredientes com você, tá certo?\n\nVou chamar alguém agora. É só um pouquinho.';
   const semObs = p => ({ ...p, obs: '', itens: (p.itens ?? []).map(i => i && typeof i === 'object' ? { ...i, obs: '' } : i) });
+  // No Bôto a taxa muda depois da pista. Só vale o lado que o cliente disse: um "sim" não responde "até a pista ou depois dela?".
+  function ladoEmDuvida(c, p, cfg) {
+    if (p.tipo === 'retirada' || !/\bpista\b/.test(norm(p.bairro)) || /\bpista\b/.test(norm(cfg.cadastro))) return false;
+    return !c.msgs.some((m, i) => m.de === 'cliente' && (/\bpista\b/.test(norm(m.texto)) || (/\b(ate|antes|depois|apos|passa|passando)\b/.test(norm(m.texto)) && c.msgs.slice(0, i).findLast(x => x.de !== 'cliente')?.texto?.includes('pista'))));
+  }
   // A IA reescreve observações por conta própria ao ler a confirmação. Só vale se o cliente pediu a mudança nesta mensagem.
   function obsPedida(fala, antes, depois) {
     if (/\b(sem|com|mas|so|nao|tir\w*|troc\w*|mud\w*|coloc\w*|bot[ae]\w*|po[er]\w*|acrescent\w*|menos|mais|bem|parte|separad\w*)\b/.test(fala)) return true;
@@ -399,6 +404,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       // Campo vazio que a IA deixou de fora conta igual ao vazio escrito.
       p.itens = p.itens.map(i => i && typeof i === 'object' ? { nome: '', categoria: '', tamanho: '', segundoSabor: '', borda: '', obs: '', ...i } : i);
       mistoPeloNome(c, p); mistoSemRepetir(p); adicionalRepetido(p);
+      if (ladoEmDuvida(c, p, cfg)) p.bairro = '';
       if (soSim && marca(semObs(p)) === marca(semObs(c.pedido))) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
       if (r?.clienteConfirmou === true && c.mostrada && c.mostrada === marca(c.pedido) && marca(semObs(p)) === marca(semObs(c.pedido)) && !obsPedida(novas, c.pedido, p)) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
       v = validar(p, cfg);
@@ -465,6 +471,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     }
     // "Confere se tá certinho? [[COMANDA]] Tudo certo?": uma pergunta só basta.
     if (/\b(confere|confirma|certo|certinho)\b[^?\n]*\?\s*\[\[COMANDA\]\]/i.test(texto)) texto = texto.replace(/(\[\[COMANDA\]\])\s*(?:est[áa] |t[áa] )?tudo cert(?:o|inho)\s*\?\s*$/i, '$1');
+    if (/\bpista\b/.test(norm(r.pedido?.bairro)) && !p.bairro && p.tipo !== 'retirada' && !/\bpista\b/.test(norm(texto))) texto += '\n\nNo Bôto, fica até a pista ou depois dela?';
     // O pedido mudou de valor: o cliente sempre fica sabendo do novo total.
     if (v.linhas.length && v.total !== antes && !texto.includes('[[COMANDA]]') && !texto.includes(brl(v.total))) texto += `\n\nO total fica em ${valor}.`;
     // Com o pedido aberto, o cliente sempre fica sabendo que falta o "sim".

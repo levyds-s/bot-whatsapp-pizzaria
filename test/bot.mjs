@@ -80,6 +80,13 @@ await t('"sim, manda logo" fecha; observação só muda se o cliente pedir',asyn
   const c=await abre();c.msgs.push({de:'cliente',texto:'sim, tô cheio de fome'});await responder(c,{},fila(R({pedido:x(''),clienteConfirmou:true})));assert.equal(c.estado,'conferir');assert.equal(c.pedido.itens[1].obs,'no X-Burguer');
   for(const [fala,obs] of [['sim, mas sem cebola','sem cebola'],['sim, capricha no molho','caprichar no molho']]){const d=await abre();d.msgs.push({de:'cliente',texto:fala});await responder(d,{},fila(R({pedido:x('no X-Burguer',obs),clienteConfirmou:true})));assert.equal(d.estado,'bot',fala);assert.equal(d.pedido.itens[0].obs,obs)}
   for(const fala of ['sim, manda uma coca','sim, manda mais um']){const d=await abre(),f=fila(R({pedido:x('no X-Burguer')}));d.msgs.push({de:'cliente',texto:fala});await responder(d,{},f);assert.equal(f.n,1,fala)}});
+await t('no Bôto, só vale o lado da pista que o cliente disse',async()=>{
+  const b=bairro=>P({bairro}),ATE='Bôto, até a pista',APOS='Bôto, após a pista (só de dia)';
+  const c=conv('uma calabresa G, rua A 10, no Bôto, pix');await responder(c,{},fila(R({pedido:b(ATE),resposta:'Fica até a pista ou depois dela?'})));assert(!c.msgs.at(-1).texto.includes('Seu pedido'));assert.equal(c.pedido.bairro,'');
+  c.msgs.push({de:'cliente',texto:'sim'});await responder(c,{},fila(R({pedido:b(ATE),resposta:'Certo!',clienteConfirmou:true})));assert.equal(c.estado,'bot');assert(c.msgs.at(-1).texto.includes('até a pista ou depois'));
+  c.msgs.push({de:'cliente',texto:'depois'});await responder(c,{},fila(R({pedido:b(APOS)})));assert.equal(c.pedido.bairro,APOS);assert(c.msgs.at(-1).texto.includes('Seu pedido'));
+  const d=conv('calabresa G, rua A 10, Bôto antes da pista, pix');await responder(d,{},fila(R({pedido:b(ATE)})));assert.equal(d.pedido.bairro,ATE);
+  const e=conv('calabresa G no pix');await responder(e,{cadastro:'Rua A, 10, bairro '+ATE},fila(R({pedido:b(ATE)})));assert.equal(e.pedido.bairro,ATE)});
 await t('adicional que era item não vira observação de graça',async()=>{
   const x=(o,...a)=>P({itens:[{nome:'X-Burguer',qtd:1,obs:o},...a,{nome:'Bauru',qtd:1}]}),ovo={nome:'Ovo',categoria:'Adicionais',qtd:1,obs:'no X-Burguer'};
   const c=conv('x-burg com ovo e um bauru');await responder(c,{},fila(R({pedido:x('',ovo)})));c.msgs.push({de:'cliente',texto:'sim, tô cheio de fome'});const f=fila(R({pedido:x('com ovo')}),R({pedido:x('',ovo),clienteConfirmou:true}));await responder(c,{},f);assert.equal(f.n,2);assert.equal(c.pedido.itens.length,3);
