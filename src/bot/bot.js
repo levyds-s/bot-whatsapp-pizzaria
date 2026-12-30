@@ -70,6 +70,21 @@ globalThis.Bot = (() => {
     }
     return erros;
   }
+  // Adicional custa a mais: só entra se o ingrediente apareceu na conversa. Aceita erro de escrita ("catupiri").
+  const TAMBEM = { queijo: ['mussarela', 'mucarela'], ovo: ['egg'] };
+  function distancia(a, b) {
+    let l = [...Array(b.length + 1).keys()];
+    for (let i = 1; i <= a.length; i++) l = l.reduce((n, _, j) => (n.push(j ? Math.min(n[j - 1] + 1, l[j] + 1, l[j - 1] + (a[i - 1] !== b[j - 1])) : i), n), []);
+    return l[b.length];
+  }
+  function adicionalInventado(c, p) {
+    const ja = new Set((c.pedido.itens ?? []).filter(i => i?.categoria === 'Adicionais').map(i => norm(i.nome)));
+    const ditas = norm(c.msgs.map(m => m.texto ?? '').join(' ')).split(' ');
+    return (p.itens ?? []).filter(i => i?.categoria === 'Adicionais' && norm(i.nome) && !ja.has(norm(i.nome))).filter(i => {
+      const nomes = norm(i.nome).split(' ').filter(x => x.length > 2);
+      return ![...nomes, ...nomes.flatMap(x => TAMBEM[x] ?? [])].some(x => ditas.some(d => d === x || d === x + 's' || (x.length > 4 && distancia(d, x) <= 2)));
+    }).map(i => `O cliente não pediu o adicional "${i.nome}": tire do pedido e da resposta`);
+  }
   // Pergunta não confirma o pedido, mesmo que a IA diga que sim: "vocês já mandaram pra cozinha?", "demora quanto".
   function perguntou(c) {
     const fala = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto ?? '').join(' ');
@@ -359,7 +374,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       mistoPeloNome(c, p); mistoSemRepetir(p);
       if (soSim && marca(semObs(p)) === marca(semObs(c.pedido))) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
       v = validar(p, cfg);
-      erros = [...v.erros, ...adicionalNaObs(p)];
+      erros = [...v.erros, ...adicionalNaObs(p), ...adicionalInventado(c, p)];
       if (typeof r?.resposta !== 'string' || !r.resposta.trim()) erros.push('Campo "resposta" vazio');
       for (const x of valoresEstranhos(r?.resposta ?? '', v, falasCliente)) erros.push(`O valor ${brl(x)} na resposta não existe no cardápio nem na conta. Use [[COMANDA]] para totais`);
       // Cardápio escrito só pede uma correção; não é motivo para chamar uma pessoa.
@@ -416,6 +431,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     c.estado = 'bot';
     // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
     let texto = semFrasesErradas(r.resposta, p).replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:]+/g, '$1');
+    // "Confere se tá certinho? [[COMANDA]] Tudo certo?": uma pergunta só basta.
+    if (/\b(confere|confirma|certo|certinho)\b[^?\n]*\?\s*\[\[COMANDA\]\]/i.test(texto)) texto = texto.replace(/(\[\[COMANDA\]\])\s*(?:est[áa] |t[áa] )?tudo cert(?:o|inho)\s*\?\s*$/i, '$1');
     if (v.mostravel) {
       if (!texto.includes('[[COMANDA]]') && !jaVista) texto += '\n\n[[COMANDA]]\n\n' + (v.completo ? 'Tudo certo?' : 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?');
       if (texto.includes('[[COMANDA]]')) c.mostrada = marca(p);

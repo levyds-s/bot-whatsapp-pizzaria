@@ -61,6 +61,14 @@ await t('mensagem simples responde na hora, sem a IA',async()=>{
   for(const x of ['oi quero uma calabresa g','cardápio de pizzas','quanto é a calabresa?','quanto é a calabresa g e o bauru','quanto é a entrega?','quanto é a pizza','boa noite, tem pastel?','manda o cardápio e 2 bauru','sim','pix'])assert(await usa(conv(x))>0,x);
   assert(await usa(conv('oi'),{hora:'15:00',dia:'sexta-feira'})>0);assert(await usa(conv('quanto é o bauru?'),{falta:'bauru'})>0);
   const o=conv('oi');await usa(o);o.msgs.push({de:'cliente',texto:'oi'});assert(await usa(o)>0)});
+await t('adicional que ninguém pediu não é cobrado',async()=>{
+  const m=(...a)=>P({itens:[{nome:'Mista',tamanho:'G',qtd:1,borda:'cheddar'},...a.map(nome=>({nome,categoria:'Adicionais',qtd:1}))]});
+  const c=conv('uma mista grande','e coloca borda de cheddar'),f=fila(R({pedido:m('Bacon')}),R({pedido:m()}));await responder(c,{},f);assert.equal(f.n,2);assert(!c.msgs.at(-1).texto.includes('Bacon'));assert.equal(c.pedido.itens.length,1);
+  for(const [fala,nome] of [['mista com bacon','Bacon'],['põe beicon','Bacon'],['com catupiri a mais','Catupiry'],['mais 2 ovos','Ovo'],['extra de mussarela','Queijo'],['com carne a mais','Carne de sol'],['batata palha','Batata palha']]){const d=conv(fala),g=fila(R({pedido:m(nome)}));await responder(d,{},g);assert.equal(g.n,1,fala);assert.equal(d.pedido.itens.length,2)}
+  const e=conv('uma mista');e.msgs.push({de:'bot',texto:'Quer pôr bacon?'},{de:'cliente',texto:'quero'});const h=fila(R({pedido:m('Bacon')}));await responder(e,{},h);assert.equal(h.n,1)});
+await t('a comanda não pede para conferir duas vezes',async()=>{
+  const c=conv('x');await responder(c,{},fila(R({resposta:'Confere se o pedido tá certinho?\n\n[[COMANDA]]\n\nTudo certo?'})));assert(!c.msgs.at(-1).texto.includes('Tudo certo?'));
+  const d=conv('x');await responder(d,{},fila(R({resposta:'Anotei!\n\n[[COMANDA]]\n\nTudo certo?'})));assert(d.msgs.at(-1).texto.endsWith('Tudo certo?'))});
 await t('misto-bacon é o sem carne, mesmo que a IA erre',async()=>{
   const X='X-Misto de bacon',S='Misto-bacon';for(const [fala,vem,fica] of [['um misto-bacon e um pepsi',X,S],['2 misto bacon',X,S],['um x-misto bacon',X,X],['um misto bacon com carne',X,X],['um misto bacon de 12 reais',X,X],['um pastel misto bacon',X,X],['um misto-bacon',S,S]]){
     const c=conv(fala);await responder(c,{},fila(R({pedido:P({itens:[{nome:vem,qtd:1}]})})));assert.equal(c.pedido.itens[0].nome,fica,fala);assert(c.msgs.at(-1).texto.includes('Total'),fala)}});
