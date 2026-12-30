@@ -12,6 +12,8 @@
     "MODO_TESTE": "sim",
     // Números (Phone number ID) que o bot atende, separados por vírgula: o de teste da Meta e o chip (88) 99618-5106.
     "NUMEROS": "1477288818791570,1576869285504860",
+    // "sim": a IA local escreve só o que mudou no pedido (mais rápido). "nao": volta ao jeito anterior.
+    "RESPOSTA_CURTA": "sim",
     "MODELO": "claude-opus-5-6"
   },
   // Fotos do cardápio, em /cardapio/cardapio-N.jpg

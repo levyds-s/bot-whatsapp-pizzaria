@@ -231,6 +231,7 @@ export class Conversa extends DurableObject {
 
   async #enviarTudo() {
     const s = this.s;
+    await this.digitando;
     while (s.saida.length) {
       const m = s.saida[0], r = await enviar(this.env, s.numeroId, s.fone, m);
       if (r === 'tentar' && (m.vezes = (m.vezes ?? 0) + 1) < 4) { s.prazos.enviar = Date.now() + 5000 * m.vezes; return; }
@@ -253,7 +254,8 @@ export class Conversa extends DurableObject {
 
   async #responder() {
     const s = this.s, vez = s.vez, velha = () => this.s !== s || s.vez !== vez;
-    if (s.ultimaMsg) await digitando(this.env, s.numeroId, s.ultimaMsg);
+    // Sai junto com a pergunta à IA, sem segurar. #enviarTudo espera por ele, para não aparecer depois da resposta.
+    if (s.ultimaMsg) this.ctx.waitUntil(this.digitando = digitando(this.env, s.numeroId, s.ultimaMsg));
     for (const m of s.c.msgs) if (m.audio && !m.texto) {
       const t = await transcrever(this.env, m.audio);
       m.texto = t ? `[Áudio] ${t}`.slice(0, 2000) : '[Áudio que não deu para entender]';

@@ -19,9 +19,9 @@ export async function chamarModelo({ fixas, agora, mensagens, formato }, { url, 
 }
 
 /** Função "perguntar" do bot.js. tempos: lista que recebe quanto cada resposta demorou, em ms. */
-export function criarPerguntar({ cfg, tempos = [], curto, ...ia }) {
-  return async turnos => {
-    const t0 = Date.now(), texto = await chamarModelo(montarPergunta(cfg, turnos, { curto }), ia);
+export function criarPerguntar({ cfg, tempos = [], curto, mudancas, ...ia }) {
+  return async (turnos, atual) => {
+    const t0 = Date.now(), texto = await chamarModelo(montarPergunta(cfg, turnos, { curto, mudancas, atual }), ia);
     tempos.push(Date.now() - t0);
     return lerResposta(texto);
   };

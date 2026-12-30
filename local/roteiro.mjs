@@ -1,6 +1,6 @@
 // Faz os 40 pedidos do roteiro com uma IA local e confere itens, total e atitude do bot.
 // node local/roteiro.mjs --url http://127.0.0.1:11434 --modelo nome [--so 1,2,7] [--saida arquivo.json]
-//   [--curto] resposta sem campos vazios, mais rápida
+//   [--curto] resposta curta; [--mudancas] só o que mudou no pedido, mais rápida (é a do WhatsApp)
 //   [--exemplos arquivo.txt] ensina com exemplos; [--testes arquivo.mjs] usa outra lista de testes
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -64,7 +64,7 @@ const lista = arg('testes') ? (await import(pathToFileURL(arg('testes')).href)).
 const tempos = [], saida = [];
 for (const t of lista.filter(t => !so || so.includes(t.n))) {
   const cfg = { dia: 'sexta-feira', hora: '20:00', cartao: '1,00', falta: '', ...t.cfg }, c = Bot.nova(), erros = [];
-  const perguntar = criarPerguntar({ url, modelo, cfg, tempos, exemplos, curto: process.argv.includes('--curto') });
+  const perguntar = criarPerguntar({ url, modelo, cfg, tempos, exemplos, curto: process.argv.includes('--curto'), mudancas: process.argv.includes('--mudancas') });
   const dizer = async textos => { for (const x of [textos].flat()) c.msgs.push({ de: 'cliente', texto: x }); await Bot.responder(c, cfg, perguntar); };
   try {
     const totais = [t.total].flat();

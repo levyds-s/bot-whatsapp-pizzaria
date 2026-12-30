@@ -47,6 +47,7 @@ async function mensagens(req, env, origem) {
     if (!atendidos.includes(numeroId)) { console.log('Mensagem de um número que o bot não atende'); continue; }
     for (const m of v.messages) {
       if (!m.from) { console.log('Mensagem sem telefone', m.type); continue; }
+      if (Number(m.timestamp)) console.log('tempo celular-ate-bot', `${Math.max(0, Date.now() - m.timestamp * 1000)} ms`); // a Meta só diz os segundos
       const fone = comNove(m.from), nome = `${numeroId}:${fone}`;
       // Se falhar aqui, a resposta é um erro e a Meta manda de novo; repetidas são descartadas.
       await env.CONVERSA.getByName(nome).receber({ nome, numeroId, fone, origem, m });

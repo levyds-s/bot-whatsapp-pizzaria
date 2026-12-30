@@ -38,7 +38,7 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 
 ## Ajustes
 
-Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
+Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS`, `MODELO` e `RESPOSTA_CURTA` (`nao` volta à resposta inteira da IA local). Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
 
 Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa, `#pedido` manda um pedido falso à comanda sem usar a IA (só precisa de `COMANDA_KEY`) e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
 

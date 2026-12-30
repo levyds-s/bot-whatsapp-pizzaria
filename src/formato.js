@@ -5,6 +5,8 @@ const ou = (...t) => ({ anyOf: [...t, { type: 'null' }] });
 const objeto = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const escolha = (...e) => ({ type: 'string', enum: e });
 
+const CARDAPIOS = escolha('', 'completo', 'pizzas', 'paes', 'pasteis', 'sanduiches', 'bebidas');
+
 // O mesmo formato que as regras do bot.js pedem. Categorias e tamanhos vêm do cardápio em uso.
 const unicos = l => [...new Set(l)];
 export const formato = () => objeto({
@@ -27,8 +29,11 @@ export const formato = () => objeto({
   resumo: texto,
 });
 
-/** Para modelos pequenos: só deixa escrever nomes que existem, e o pedido vem antes da resposta. */
-export function formatoEstrito() {
+/**
+ * Para modelos pequenos: só deixa escrever nomes que existem, e o pedido vem antes da resposta.
+ * Com mudancas, o que já está em "atual" pode faltar (vale o que estava); o que ainda falta saber é obrigatório.
+ */
+export function formatoEstrito({ mudancas = false, atual = null } = {}) {
   const f = formato(), p = f.properties, pedido = structuredClone(p.pedido);
   const nomes = teste => escolha(...unicos(CARDAPIO.itens.filter(teste).map(i => i.nome)));
   const ouVazio = e => escolha('', ...e.enum);
@@ -38,5 +43,17 @@ export function formatoEstrito() {
     segundoSabor: ouVazio(nomes(i => i.categoria === 'Pizzas')),
     borda: ouVazio(nomes(i => i.categoria === 'Bordas')),
   });
-  return objeto({ pedido, clienteConfirmou: p.clienteConfirmou, atendente: p.atendente, cardapio: escolha('', 'completo', 'pizzas', 'paes', 'pasteis', 'sanduiches', 'bebidas'), resposta: p.resposta, resumo: p.resumo });
+  if (mudancas) {
+    const a = atual ?? {};
+    // O que já se sabe pode mudar, mas não volta a ficar vazio.
+    for (const k of ['tipo', 'pagamento']) if (a[k]) pedido.properties[k] = pedido.properties[k].anyOf.find(x => x.type !== 'null');
+    pedido.required = ['tipo', 'endereco', 'bairro', 'pagamento'].filter(k => !a[k]);
+    if (a.trocoPara == null && (!a.pagamento || a.pagamento === 'dinheiro')) pedido.required.push('trocoPara');
+    if (!a.itens?.length) pedido.required.push('itens');
+    pedido.properties.itens.items.required = ['nome', 'categoria', 'tamanho', 'qtd'];
+    const f = objeto({ pedido, clienteConfirmou: p.clienteConfirmou, atendente: p.atendente, cardapio: CARDAPIOS, resposta: p.resposta, atencao: texto });
+    f.required = f.required.filter(k => k !== 'atencao');
+    return f;
+  }
+  return objeto({ pedido, clienteConfirmou: p.clienteConfirmou, atendente: p.atendente, cardapio: CARDAPIOS, resposta: p.resposta, resumo: p.resumo });
 }

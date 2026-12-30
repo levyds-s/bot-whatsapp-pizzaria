@@ -75,4 +75,11 @@ await t('sim na hora só fecha logo depois da comanda',async()=>{
   const e=await abre('Anotei![[COMANDA]]Tudo certo?');await diz(e,'demora muito?',R({resposta:'Até 60 minutos.'}));assert.equal(await diz(e,'ok',R({resposta:'Posso confirmar?'})),1);assert.equal(e.estado,'bot');
   const g=await abre('Anotei!',P({pagamento:null}));assert.equal(await diz(g,'no pix',R()),0);assert.equal(g.pedido.pagamento,'pix');assert.equal(g.estado,'conferir');
   const h=await abre('Anotei!',P({pagamento:null}));assert.equal(await diz(h,'dinheiro',R({pedido:P({pagamento:'dinheiro'}),resposta:'Precisa de troco?'})),1);assert.equal(h.estado,'bot')});
+await t('resposta só com o que mudou: junta ao pedido e monta o resumo',async()=>{
+  const curta=(pedido,o={})=>({resposta:'Certo!',pedido,clienteConfirmou:false,atendente:null,...o}),c=conv('quero');
+  await responder(c,{},fila(curta(P())));await responder(c,{},fila(curta({pagamento:'credito'})));
+  assert.equal(c.pedido.endereco,'Rua A, 10');assert.equal(c.pedido.pagamento,'credito');assert.equal(c.pedido.itens.length,1);
+  await responder(c,{},fila(curta({itens:[{nome:'Mista',tamanho:'P',qtd:1}]})));
+  assert.equal(c.pedido.itens.length,1);assert(c.resumo.includes('Mista'));assert(c.resumo.includes('antes era 1x Pizza Calabresa'));
+  await responder(c,{},fila(curta({},{clienteConfirmou:true})));assert.equal(c.estado,'conferir')});
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');

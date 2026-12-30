@@ -5,7 +5,7 @@ globalThis.Bot = (() => {
   const brl = c => 'R$ ' + (c / 100).toFixed(2).replace('.', ',');
   const PAG = { dinheiro: 'Dinheiro', pix: 'Pix', credito: 'Cartão de crédito', debito: 'Cartão de débito', cartao: 'Cartão' };
   const vazio = () => ({ tipo: null, cliente: '', endereco: '', referencia: '', bairro: '', pagamento: null, trocoPara: null, itens: [], obs: '' });
-  const nova = () => ({ estado: 'bot', msgs: [], pedido: vazio(), mostrada: '', resumo: '', motivo: '', uso: { chamadas: 0, enviados: 0, recebidos: 0 } });
+  const nova = () => ({ estado: 'bot', msgs: [], pedido: vazio(), mostrada: '', resumo: '', motivo: '', notas: [], uso: { chamadas: 0, enviados: 0, recebidos: 0 } });
 
   const FOTOS = ['pizzas', 'paes', 'pasteis', 'sanduiches', 'bebidas']; // uma foto do cardápio para cada
   // Fotos do cardápio: só quando o cliente pede ou a resposta fala delas, e cada uma vai uma vez. De novo, só se ele pedir.
@@ -283,20 +283,34 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
 
   // conversa: objeto de nova(); perguntar(turnos) -> objeto JSON do modelo.
   async function responder(c, cfg, perguntar) {
+    const pedido = c.pedido, mostrada = c.mostrada, r = await conversar(c, cfg, perguntar);
+    if (typeof r?.resumo === 'string') return; // o modelo já escreveu o resumo
+    const lista = p => validar(p, cfg).linhas.map(x => `${x.qtd}x ${x.nome}${x.obs ? ` (${x.obs})` : ''}`).join(', ');
+    const era = lista(pedido), ficou = lista(c.pedido), notas = c.notas ?? [];
+    if (mostrada && era && era !== ficou) notas.push(`Mudou o pedido depois de ver a comanda: antes era ${era}.`);
+    if (typeof r?.atencao === 'string' && r.atencao.trim() && !notas.includes(r.atencao.trim())) notas.push(r.atencao.trim());
+    c.notas = notas.slice(-6);
+    const p = c.pedido;
+    c.resumo = [ficou ? `Quer ${ficou}${p.tipo ? `, para ${p.tipo}` : ''}${p.pagamento ? `. Pagamento: ${PAG[p.pagamento]}` : ''}.` : 'Ainda sem pedido.', ...c.notas].join(' ');
+  }
+  async function conversar(c, cfg, perguntar) {
     const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + m.texto }))];
     const ult = turnos.at(-1);
     turnos[turnos.length - 1] = { ...ult, content: ult.content + `\n\n[SISTEMA] Pedido até agora: ${JSON.stringify(c.pedido)}. Comanda já mostrada ao cliente: ${c.mostrada && c.mostrada === marca(c.pedido) ? 'sim' : 'não'}.` };
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
-    let r, p, v, erros;
+    let r, p = c.pedido, v, erros;
     for (let i = 0; i < 2; i++) {
       r = i ? null : naHora(c, cfg);
       if (!r) {
         c.uso.chamadas++; c.uso.enviados += turnos.reduce((a, t) => a + t.content.length, 0);
-        r = await perguntar(turnos);
+        r = await perguntar(turnos, i ? null : c.pedido);
         c.uso.recebidos += JSON.stringify(r ?? '').length;
       }
-      p = { ...vazio(), ...(r?.pedido ?? {}) };
+      // O que não veio na resposta continua como estava.
+      p = { ...vazio(), ...structuredClone(p), ...(r?.pedido ?? {}) };
       if (!Array.isArray(p.itens)) p.itens = [];
+      // Campo vazio que a IA deixou de fora conta igual ao vazio escrito.
+      p.itens = p.itens.map(i => i && typeof i === 'object' ? { nome: '', categoria: '', tamanho: '', segundoSabor: '', borda: '', obs: '', ...i } : i);
       mistoPeloNome(c, p);
       v = validar(p, cfg);
       erros = [...v.erros];
@@ -321,14 +335,16 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // Troco menor que o total é um engano comum do cliente: pergunta de novo em vez de chamar uma pessoa.
     if (!r?.atendente && erros.length === 1 && erros[0].startsWith('Troco para')) {
       c.pedido = { ...p, trocoPara: null }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
-      return dizer(`O total fica em *${brl(v.total)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
+      dizer(`O total fica em *${brl(v.total)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
+      return r;
     }
     const duvidas = r?.atendente || erros.length ? [] : mistosEmDuvida(c, p);
     if (duvidas.length) {
       const nomes = duvidas.flatMap(d => d.nomes), preco = i => brl(Object.values(i.precos)[0]);
       c.duvidas = [...(c.duvidas ?? []), ...duvidas.map(d => d.s)];
       c.pedido = { ...p, itens: p.itens.filter(i => !nomes.includes(norm(i?.nome))) }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
-      return dizer(duvidas.map(d => `De ${d.s} tem dois: o *${d.simples.nome}*, sem carne, por ${preco(d.simples)}, e o *${d.x.nome}*, com carne, por ${preco(d.x)}.`).join('\n\n') + '\n\nQual você quer?');
+      dizer(duvidas.map(d => `De ${d.s} tem dois: o *${d.simples.nome}*, sem carne, por ${preco(d.simples)}, e o *${d.x.nome}*, com carne, por ${preco(d.x)}.`).join('\n\n') + '\n\nQual você quer?');
+      return r;
     }
     if (r?.atendente || erros.length) {
       c.estado = 'atendente';
@@ -336,7 +352,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (!v.erros.length) c.pedido = p;
       // Valor não conferido nunca chega ao cliente.
       const limpo = !erros.length && !/\[\[(COMANDA|TOTAL)/.test(r.resposta);
-      return dizer(limpo ? r.resposta.trim() : CHAMAR);
+      dizer(limpo ? r.resposta.trim() : CHAMAR);
+      return r;
     }
     // [[TOTAL]]: antes do bairro o total ainda não tem a entrega, e isso precisa ser dito.
     const valor = `*${brl(v.total)}*${p.tipo !== 'retirada' && !v.bairro ? ' mais a entrega' : ''}`;
@@ -344,8 +361,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     r.resposta = r.resposta.replaceAll('[[TOTAL]]', v.linhas.length ? valor : '');
     const jaVista = !!c.mostrada && c.mostrada === marca(p);
     c.pedido = p; c.motivo = '';
-    if (v.completo && r.clienteConfirmou === true && jaVista) { c.estado = 'conferir'; return dizer(ANOTADO(p, v, cfg)); }
-    if (c.estado === 'conferir' && jaVista) return dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim());
+    if (v.completo && r.clienteConfirmou === true && jaVista) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg)); return r; }
+    if (c.estado === 'conferir' && jaVista) { dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim()); return r; }
     c.estado = 'bot';
     let texto = r.resposta.trim();
     if (v.mostravel) {
@@ -356,6 +373,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (v.linhas.length && v.total !== antes && !texto.includes('[[COMANDA]]') && !texto.includes(brl(v.total))) texto += `\n\nO total fica em ${valor}.`;
     const parcial = v.linhas.map(x => `${x.qtd}x ${x.nome}`).concat(v.linhas.length ? ['', `*Total:* ${valor}`] : []).join('\n');
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
+    return r;
   }
   return { nova, validar, comanda, regras, responder, completa, brl, PAG };
 })();
