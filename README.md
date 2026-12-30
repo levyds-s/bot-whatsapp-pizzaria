@@ -25,6 +25,10 @@ Na mesma busca de 5 s, o app novo manda `conversas: { desde }`, `comandos` e `ca
 
 Quando o bot chama uma pessoa, ele para de responder àquela conversa até alguém tocar em "Devolver ao bot". Os dados da conversa são apagados 24 h depois da última mensagem.
 
+## App "Conversas"
+
+`/conversas/` é um app só para ler, no celular, tudo o que o bot e os clientes escreveram, mesmo fora do Wi-Fi e com o computador da loja desligado. No iPhone: abrir no Safari, Compartilhar, "Adicionar à Tela de Início". A página (`public/conversas/`) é pública e não tem dados; `src/painel.js` só entrega as conversas a quem entrou com `CONVERSAS_SENHA`. A entrada vale 30 dias, 10 senhas erradas bloqueiam aquela rede por 15 minutos, e trocar a senha derruba todos os celulares. Mostra as mesmas conversas do app da comanda, com o mesmo prazo de 24 h.
+
 ## Segredos (painel do Cloudflare, tipo Secret, nunca no código)
 
 | Nome | O que é |
@@ -34,6 +38,7 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 | `WA_TOKEN` | Token de acesso da Meta |
 | `ANTHROPIC_API_KEY` | Chave da API do Claude. Sem ela, no modo de teste, o bot só responde "Recebi: ..." |
 | `IA_KEY` | Conteúdo de `chave-ia.txt`, criado pela ponte da IA local. Com ela, o bot usa a IA do computador da loja, e não o Claude |
+| `CONVERSAS_SENHA` | Senha do app Conversas, com 12 letras ou mais. Sem ela, o app não abre |
 | `COMANDA_KEY` | Chave copiada em Ajustes do app da comanda. Sem ela, o pedido não sai do bot |
 
 ## Ajustes

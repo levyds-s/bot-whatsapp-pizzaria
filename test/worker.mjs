@@ -305,6 +305,30 @@ const testes = {
     await ate(() => t.disse('Pedido confirmado'), 'confirmado');
     ws.close(); await espera(100); await t.meta('oi'); await ate(async () => (await t.app()).conversas.lista.length, 'segue sem a ligação');
   },
+  'app Conversas: só abre com a senha, lê tudo e não altera nada': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const api = (rota, { cookie = '', corpo, ip = '1.1.1.1' } = {}) => t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, { method: corpo ? 'POST' : 'GET', ...(corpo && { body: JSON.stringify(corpo) }), headers: { cookie, 'cf-connecting-ip': ip } });
+    t.respostas.push(R({ resposta: 'Vi!', pedido: pedido({ itens: [] }) }));
+    await t.meta({ type: 'image', image: { id: 'foto1', mime_type: 'image/svg+xml' } }); await ate(() => t.disse('Vi!'), 'resposta');
+    assert.equal((await api('lista')).status, 401); assert.equal((await api('arquivo?conversa=x&id=y')).status, 401);
+    assert.equal((await api('entrar', { corpo: { senha: 'errada' } })).status, 401); assert.equal((await api('entrar', { corpo: {} })).status, 401);
+    const r = await api('entrar', { corpo: { senha: 'senha-de-teste-1' } }), posto = r.headers.get('set-cookie'), cookie = posto.split(';')[0];
+    assert.equal(r.status, 200); for (const x of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/conversas']) assert(posto.includes(x));
+    const v = await (await api('lista?desde=0', { cookie })).json(); assert.equal(v.lista[0].fone, PARA); assert(v.lista[0].msgs.some(m => m.texto === 'Vi!'));
+    assert.deepEqual((await (await api('lista?desde=' + v.ate, { cookie })).json()).lista, []);
+    // Um arquivo que poderia rodar código nunca abre na tela.
+    const a = await api(`arquivo?conversa=${encodeURIComponent(v.lista[0].nome)}&id=${v.lista[0].msgs[0].id}`, { cookie });
+    assert.equal(a.status, 200); assert.equal(a.headers.get('content-type'), 'application/octet-stream'); assert.equal(a.headers.get('content-disposition'), 'attachment');
+    // Validade esticada, assinatura trocada e escrita não passam.
+    const [, ate_, sinal] = cookie.match(/=(\d+)\.(.+)/);
+    assert.equal((await api('lista', { cookie: `conversas=${Number(ate_) + 1}.${sinal}` })).status, 401); assert.equal((await api('lista', { cookie: `conversas=${ate_}.${'0'.repeat(64)}` })).status, 401);
+    assert.equal((await api('lista', { cookie, corpo: {} })).status, 404);
+    for (let i = 0; i < 10; i++) assert.equal((await api('entrar', { corpo: { senha: 'x' }, ip: '2.2.2.2' })).status, 401);
+    assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '2.2.2.2' })).status, 429);
+    assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '3.3.3.3' })).status, 200);
+  }],
+  'app Conversas: sem senha forte criada, não mostra nada': [{ CONVERSAS_SENHA: 'curta' }, async t => {
+    for (const rota of ['lista', 'entrar']) assert.equal((await t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, rota === 'entrar' ? { method: 'POST', body: '{"senha":"curta"}' } : {})).status, 503);
+  }],
   'sem IA nenhuma, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
 };

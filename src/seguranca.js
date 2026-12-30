@@ -8,10 +8,15 @@ export async function mesmoTexto(a, b) {
   return dif === 0;
 }
 
+// HMAC-SHA256, em hexadecimal.
+export async function assinar(texto, segredo) {
+  const chave = await crypto.subtle.importKey('raw', bytes(segredo), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', chave, bytes(texto)));
+  return [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 // Só aceita o que a Meta assinou com a chave secreta do app.
 export async function assinaturaOk(recebida, corpo, segredo) {
   if (!segredo || !recebida) return false;
-  const chave = await crypto.subtle.importKey('raw', bytes(segredo), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', chave, bytes(corpo)));
-  return mesmoTexto(recebida, 'sha256=' + [...mac].map(b => b.toString(16).padStart(2, '0')).join(''));
+  return mesmoTexto(recebida, 'sha256=' + await assinar(corpo, segredo));
 }
