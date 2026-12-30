@@ -28,7 +28,7 @@ export const formato = () => objeto({
 });
 
 /** Para modelos pequenos: só deixa escrever nomes que existem, e o pedido vem antes da resposta. */
-export function formatoEstrito() {
+export function formatoEstrito({ curto = false } = {}) {
   const f = formato(), p = f.properties, pedido = structuredClone(p.pedido);
   const nomes = teste => escolha(...unicos(CARDAPIO.itens.filter(teste).map(i => i.nome)));
   const ouVazio = e => escolha('', ...e.enum);
@@ -38,5 +38,9 @@ export function formatoEstrito() {
     segundoSabor: ouVazio(nomes(i => i.categoria === 'Pizzas')),
     borda: ouVazio(nomes(i => i.categoria === 'Bordas')),
   });
+  if (curto) { // campo vazio pode faltar: menos texto para o modelo escrever
+    pedido.required = ['tipo', 'endereco', 'bairro', 'pagamento', 'itens'];
+    pedido.properties.itens.items.required = ['nome', 'categoria', 'tamanho', 'qtd'];
+  }
   return objeto({ pedido, clienteConfirmou: p.clienteConfirmou, atendente: p.atendente, cardapio: escolha('', 'completo', 'pizzas', 'paes', 'pasteis', 'sanduiches', 'bebidas'), resposta: p.resposta, resumo: p.resumo });
 }
