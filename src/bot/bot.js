@@ -54,6 +54,13 @@ globalThis.Bot = (() => {
     return s + crc.toString(16).toUpperCase().padStart(4, '0');
   }
   const cobranca = (v, cfg) => codigoPix({ chave: cfg.pix, valor: v.total, nome: cfg.pixNome || undefined, cidade: cfg.pixCidade || undefined });
+  /** Mensagem de cobrança: o código e o que o cartão do WhatsApp mostra. null se a chave não serve. */
+  function mensagemPix(total, cfg) {
+    const texto = cobranca({ total }, cfg), chave = chavePix(cfg.pix);
+    if (!texto) return null;
+    const tipoChave = chave[0] === '+' ? 'PHONE' : chave.includes('@') ? 'EMAIL' : chave.length === 36 ? 'EVP' : chave.length === 11 ? 'CPF' : 'CNPJ';
+    return { de: 'bot', tipo: 'pix', texto, pix: { total, chave, tipoChave, nome: cfg.pixNome || 'Pizzaria Crislanne' }, hora: Date.now() };
+  }
   const PEDE_PIX = /\b(pix|chave|codigo|copia e cola)\b/, JA_PAGOU = /\b(paguei|pago|feito|fiz|mandei|enviei|comprovante|transferi)\b/;
 
   // "Misto de calabresa" serve para o Misto-calabresa e para o X-Misto de calabresa: o bot pergunta qual, uma vez por sabor.
@@ -468,9 +475,9 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     };
     // O código vai sozinho em uma mensagem, para o cliente copiar inteiro.
     const cobrar = () => {
-      const codigo = p.pagamento === 'pix' && cobranca(v, cfg);
-      if (codigo) c.msgs.push({ de: 'bot', tipo: 'pix', texto: codigo, hora: Date.now() });
-      c.cobrado = codigo || '';
+      const m = p.pagamento === 'pix' && mensagemPix(v.total, cfg);
+      if (m) c.msgs.push(m);
+      c.cobrado = m ? m.texto : '';
     };
     if (alergia) { erros = []; r = { ...r, resposta: CUIDADO, atendente: 'O cliente falou de alergia ou restrição alimentar. Confira os ingredientes com ele.' }; }
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
@@ -543,5 +550,5 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
     return r;
   }
-  return { nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix };
+  return { nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix };
 })();
