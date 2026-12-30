@@ -9,6 +9,7 @@ const LIGADA = 20_000;           // o computador busca a cada 5 segundos
 const MAX_CONVERSAS = 600 * 1024;               // por busca; o computador aceita até 1 MB
 const LEMBRAR_APAGADA = 48 * 3600_000;
 const TENTATIVAS = 10, ESPERA_SENHA = 15 * 60_000; // senha do app Conversas
+const LEMBRAR_CONVERSA = 24 * 3600_000; // de quem é cada pedido, para avisar que ficou pronto ou saiu
 const CARDAPIO_A_CADA = 10 * 60_000, CARDAPIO_DE_NOVO = 60_000; // depois de receber; se não veio
 
 export class Fila extends DurableObject {
@@ -46,7 +47,7 @@ export class Fila extends DurableObject {
     return this.ctx.storage.delete('t:' + id);
   }
 
-  async acompanhar(pedidoId, conversa) { await this.ctx.storage.put('p:' + pedidoId, { conversa, em: Date.now() }); }
+  async acompanhar(pedidoId, conversa) { const p = { conversa, em: Date.now() }; await this.ctx.storage.put({ ['p:' + pedidoId]: p, ['a:' + pedidoId]: p }); }
   async esquecer(pedidoId) { await this.ctx.storage.delete('p:' + pedidoId); this.consultas.delete(pedidoId); }
 
   /** Itens, taxas e preços do app da comanda, ou null se nunca chegaram. */
@@ -137,6 +138,12 @@ export class Fila extends DurableObject {
     for (const r of respostas.slice(0, 50)) {
       if (typeof r?.id !== 'string') continue;
       if (r.id === 'cardapio') { await this.#guardarCardapio(r, agora); continue; }
+      if (r.id.startsWith('aviso:')) {
+        // A equipe mudou a situação no app: pronto (retirada) ou saiu (entrega).
+        const p = await st.get('a:' + r.id.slice(6));
+        if (p) await this.env.CONVERSA.getByName(p.conversa).avisoDaComanda({ id: r.id, ...r.corpo }).catch(e => console.error('Aviso da comanda não entregue à conversa:', e.message));
+        continue;
+      }
       const situacao = r.id.startsWith('situacao:'), chave = situacao ? 'p:' + r.id.slice(9) : 't:' + r.id;
       const t = await st.get(chave);
       if (!t) continue;
@@ -157,6 +164,7 @@ export class Fila extends DurableObject {
       this.entregues.set(t.id, agora);
       saem.push({ id: t.id, metodo: t.metodo, caminho: t.caminho, corpo: t.corpo });
     }
+    for (const [k, p] of await st.list({ prefix: 'a:' })) if (agora - p.em > LEMBRAR_CONVERSA) await st.delete(k);
     for (const [k, p] of await st.list({ prefix: 'p:' })) {
       const id = k.slice(2);
       if (agora - p.em > 12 * 3600_000) { await this.esquecer(id); continue; }

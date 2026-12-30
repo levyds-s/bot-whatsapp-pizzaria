@@ -25,6 +25,10 @@ const paraComanda = p => p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { 
 const mudanca = (p, a) => a ? { ...p, obs: [`ALTERA O PEDIDO ${a.numero ? 'Nº ' + a.numero : 'ANTERIOR'}: vale só esta comanda, não fazer os dois`, p.obs].filter(Boolean).join('. ') } : p;
 const CONFIRMADO = p => `Pedido confirmado, já estamos preparando! 🍕\n\nA gente avisa quando ${p.tipo === 'retirada' ? 'estiver pronto' : 'sair para entrega'}.`;
 
+// O único aviso de situação que o cliente recebe: um por pedido, conforme o tipo. Os outros não existem de propósito.
+const AVISO = { 'retirada:pronto': n => `Seu pedido${n} está pronto! 🍕\n\nJá pode vir buscar.`, 'entrega:saiuEntrega': n => `Seu pedido${n} já saiu para entrega! 🛵` };
+const AVISO_VELHO = 30 * 60_000; // a loja ficou sem internet: tarde demais para dizer que saiu
+
 export class Conversa extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -309,6 +313,19 @@ export class Conversa extends DurableObject {
     await this.#salvarEPublicar();
   }
 
+  /** A equipe marcou no app que o pedido ficou pronto ou saiu. Vale também com uma pessoa atendendo ou outro pedido começado. */
+  async avisoDaComanda({ id, tipo, situacao, numero, em }) {
+    const s = this.s, fala = AVISO[`${tipo}:${situacao}`];
+    if (!s || !fala || s.feitos?.includes(id) || Date.now() - em > AVISO_VELHO || Date.now() - s.ultima > APAGAR_APOS) return;
+    s.feitos = [...(s.feitos ?? []), id].slice(-50); // o computador repete se não souber que chegou
+    const texto = fala(numero ? ` nº ${numero}` : ''), msgs = s.c.msgs;
+    // Se o cliente espera uma resposta, a mensagem dele continua sendo a última, para o bot não deixar de responder.
+    const i = s.prazos.responder || this.pensando ? msgs.findLastIndex(m => m.de !== 'cliente') + 1 : msgs.length;
+    msgs.splice(i, 0, { de: 'bot', texto, hora: Date.now() });
+    this.#mandar({ texto });
+    await this.#salvarEPublicar();
+  }
+
   // ---- Trabalho demorado ----
 
   async alarm() {
@@ -424,7 +441,8 @@ export class Conversa extends DurableObject {
       return;
     }
 
-    const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c), antes = copia.msgs.length;
+    const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c);
+    let antes = copia.msgs.length;
     if (s.consulta?.vez === vez && s.consulta.pedidos) copia.situacao = s.consulta.pedidos;
     copia.cobrado = s.cobrado ?? ''; // só a cobrança que já saiu; a que espera a loja não conta
     this.abortar = new AbortController();
@@ -441,6 +459,7 @@ export class Conversa extends DurableObject {
     if (velha()) return;
     s.falhas = 0; s.consulta = null;
     delete copia.situacao;
+    copia.msgs.splice(0, antes, ...s.c.msgs); antes = s.c.msgs.length; // um aviso da comanda pode ter entrado enquanto ele pensava
     s.c = copia;
     if (copia.estado === 'cozinha') s.fechado = 'confirmado'; // também quando ele desiste de mudar
     if (copia.outro) { // outro pedido, ou mudança: o anterior já está fechado na comanda
