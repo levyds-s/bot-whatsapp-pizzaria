@@ -64,6 +64,13 @@ await t('mensagem simples responde na hora, sem a IA',async()=>{
 await t('misto-bacon é o sem carne, mesmo que a IA erre',async()=>{
   const X='X-Misto de bacon',S='Misto-bacon';for(const [fala,vem,fica] of [['um misto-bacon e um pepsi',X,S],['2 misto bacon',X,S],['um x-misto bacon',X,X],['um misto bacon com carne',X,X],['um misto bacon de 12 reais',X,X],['um pastel misto bacon',X,X],['um misto-bacon',S,S]]){
     const c=conv(fala);await responder(c,{},fila(R({pedido:P({itens:[{nome:vem,qtd:1}]})})));assert.equal(c.pedido.itens[0].nome,fica,fala);assert(c.msgs.at(-1).texto.includes('Total'),fala)}});
+await t('alergia: texto fixo e uma pessoa, sem indicar comida',async()=>{
+  for(const x of ['meu filho tem alergia a ovo, qual pizza ele pode comer?','tem algo sem glúten?','sou intolerante a lactose, quero uma mista G']){const c=conv(x),r=R({resposta:'A Mista não leva ovo, pode comer! [[CARDAPIO:pizzas]]'});await responder(c,{},fila(r,r));assert.equal(c.estado,'atendente',x);const m=c.msgs.at(-1);assert(m.texto.includes('uma pessoa da equipe')&&!m.texto.includes('Mista'));assert(!c.msgs.some(m=>m.fotos));assert(c.motivo.includes('alergia'));assert.equal(c.pedido.itens.length,1)}
+  const e=conv('alergia a ovo');await responder(e,{},fila(null,R({resposta:'R$ 47,30',pedido:P({itens:[{nome:'Sushi'}]})})));assert.equal(e.estado,'atendente');assert(e.msgs.at(-1).texto.includes('ingredientes'));assert.equal(e.pedido.itens.length,0);
+  const d=conv('uma mista G');await responder(d,{},fila(R()));assert.equal(d.estado,'bot')});
+await t('observação que só repete o misto não muda a comanda',async()=>{
+  const p=(nome,obs)=>P({itens:[{nome,qtd:1,obs}]}),c=conv('um x-misto de bacon');await responder(c,{},fila(R({pedido:p('X-Misto de bacon','')})));c.msgs.push({de:'cliente',texto:'isso, com carne'});await responder(c,{},fila(R({pedido:p('X-Misto de bacon','com carne'),clienteConfirmou:true})));assert.equal(c.estado,'conferir');
+  const d=conv('um x-misto de bacon sem carne');await responder(d,{},fila(R({pedido:p('X-Misto de bacon','sem carne')})));assert.equal(d.pedido.itens[0].obs,'sem carne')});
 await t('espera menos só quando a mensagem está completa',()=>{
   assert.deepEqual(['cardápio','quanto é o bauru?','oi','boa noite','uma calabresa g'].map(x=>Bot.completa(conv(x),{})),[true,true,false,false,false]);assert.equal(Bot.completa({...nova(),msgs:[{de:'cliente',audio:'a'}]},{}),false)});
 await t('sim na hora só fecha logo depois da comanda',async()=>{
