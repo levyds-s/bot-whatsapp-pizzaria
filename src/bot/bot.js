@@ -410,7 +410,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // Trocar o pagamento para o cartão antes do sim muda o total (taxa da máquina): a comanda aparece de novo.
     const jaVista = !!c.mostrada && c.mostrada === marca(p) && (c.estado === 'conferir' || !c.pedido.pagamento || v.maquina === validar(c.pedido, cfg).maquina);
     c.pedido = p; c.motivo = '';
-    const duvida = r.clienteConfirmou === true && jaVista && v.completo && perguntou(c);
+    const duvida = jaVista && v.completo && perguntou(c);
     if (v.completo && r.clienteConfirmou === true && jaVista && !duvida) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg)); return r; }
     if (c.estado === 'conferir' && jaVista) { dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim()); return r; }
     c.estado = 'bot';
@@ -422,7 +422,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     }
     // O pedido mudou de valor: o cliente sempre fica sabendo do novo total.
     if (v.linhas.length && v.total !== antes && !texto.includes('[[COMANDA]]') && !texto.includes(brl(v.total))) texto += `\n\nO total fica em ${valor}.`;
-    if (duvida && !texto.includes('?')) texto += '\n\nPosso confirmar o pedido?';
+    // Com o pedido aberto, o cliente sempre fica sabendo que falta o "sim".
+    if (duvida && !texto.includes('[[COMANDA]]') && !/\bconfirm|\btudo certo\b|\bcertinho\b/.test(norm(texto))) texto += '\n\nPosso confirmar o pedido?';
     const parcial = v.linhas.map(x => `${x.qtd}x ${x.nome}`).concat(v.linhas.length ? ['', `*Total:* ${valor}`] : []).join('\n');
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
     return r;

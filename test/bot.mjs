@@ -75,8 +75,10 @@ await t('pergunta não confirma o pedido, mesmo que a IA diga que sim',async()=>
   const abre=async()=>{const c=conv('quero');await responder(c,{},fila(R({resposta:'Anotei!'})));return c};
   const diz=async(c,texto,resposta)=>{c.msgs.push({de:'cliente',texto});const f=fila(...[1,2].map(()=>R({resposta,clienteConfirmou:true})));await responder(c,{},f);return c.msgs.at(-1).texto};
   for(const [x,y] of [['vocês já mandaram pra cozinha?','Ainda não, só vou mandar pra cozinha depois que você confirmar, viu?'],['vcs ja mandaram pra cozinha','Ainda não, só vou mandar pra cozinha depois que você confirmar.'],['demora quanto pra ficar pronto','A entrega leva até 60 minutos.'],['pode ser no pix?','Pode sim!'],['aceita cartão também?','Aceita sim.']]){
-    const c=await abre(),m=await diz(c,x,y);assert.equal(c.estado,'bot',x);assert(m.startsWith(y),m);assert(m.includes('?'),m);assert(!m.includes('anotado'));
+    const c=await abre(),m=await diz(c,x,y);assert.equal(c.estado,'bot',x);assert(m.startsWith(y),m);assert(/confirmar/.test(m),m);assert(!m.includes('anotado'));
     assert((await diz(c,'sim','Certo!')).includes('pedido anotado'),x);assert.equal(c.estado,'conferir')}
+  const e=await abre();e.msgs.push({de:'cliente',texto:'demora quanto?'});await responder(e,{},fila(R({resposta:'Até 60 minutos, viu?'})));assert.equal(e.msgs.at(-1).texto,'Até 60 minutos, viu?\n\nPosso confirmar o pedido?');
+  e.msgs.push({de:'cliente',texto:'e onde fica?'});await responder(e,{},fila(R({resposta:'No Residencial. Só falta você confirmar.'})));assert.equal(e.msgs.at(-1).texto,'No Residencial. Só falta você confirmar.');
   for(const x of ['sim','pode mandar','tá certo, pode fazer','isso mesmo, vou esperar','já pode mandar','vocês podem mandar']){const c=await abre();await diz(c,x,'Certo!');assert.equal(c.estado,'conferir',x)}
   const c=await abre();await diz(c,'sim','Certo!');const m=await diz(c,'demora muito?','Até 60 minutos.');assert.equal(c.estado,'conferir');assert.equal(m,'Até 60 minutos.')});
 await t('espera menos só quando a mensagem está completa',()=>{
