@@ -1,6 +1,6 @@
-/* Um terminal com as cores da pizza: vinho, queijo, tomate e manjericão. */
+/* Um terminal escuro, com as cores da pizza nos avisos: queijo, tomate e manjericão. */
 @font-face { font-family: Recursive; src: url(recursive-mono.woff2); font-weight: 400 800; font-display: swap; }
-:root { --fundo: #1f1119; --bloco: #321c29; --linha: #4a2e3e; --texto: #f6e9d8; --fraco: #c3a8ad; --queijo: #ffc857; --tomate: #ff806e; --manjericao: #8fd694; --ponta: 11px; color-scheme: dark; }
+:root { --fundo: #0b0b0d; --bloco: #1a1b1e; --linha: #303237; --texto: #ededf0; --fraco: #a3a6ae; --queijo: #ffc857; --tomate: #ff806e; --manjericao: #8fd694; --ponta: 11px; color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; background: var(--fundo); }
@@ -18,7 +18,7 @@ h1, h2 { font-size: 26px; line-height: 1.2; font-weight: 800; letter-spacing: -.
 .campo input::placeholder { color: var(--fraco); opacity: 1; }
 
 /* Barra de estado: pedaços coloridos que encaixam um no outro */
-.barra { display: flex; min-width: 0; font-size: 13px; line-height: 32px; font-weight: 700; color: #1f1119; }
+.barra { display: flex; min-width: 0; font-size: 13px; line-height: 32px; font-weight: 700; color: #0b0b0d; }
 .barra span { position: relative; flex: none; margin-right: calc(var(--ponta) * -1 + 3px); padding: 0 calc(var(--ponta) + 8px); white-space: nowrap; clip-path: polygon(0 0, calc(100% - var(--ponta)) 0, 100% 50%, calc(100% - var(--ponta)) 100%, 0 100%, var(--ponta) 50%); }
 .barra span:first-child { padding-left: 16px; clip-path: polygon(0 0, calc(100% - var(--ponta)) 0, 100% 50%, calc(100% - var(--ponta)) 100%, 0 100%); }
 .verde { background: var(--manjericao); }
@@ -32,7 +32,7 @@ h1, h2 { font-size: 26px; line-height: 1.2; font-weight: 800; letter-spacing: -.
 #entrar p { color: var(--fraco); }
 #entrar label { margin-top: 16px; font-weight: 700; }
 #entrar .campo { height: 52px; }
-#entrar button { height: 52px; border: 0; border-radius: 10px; background: var(--queijo); color: #1f1119; font-size: 16px; font-weight: 800; }
+#entrar button { height: 52px; border: 0; border-radius: 10px; background: var(--queijo); color: #0b0b0d; font-size: 16px; font-weight: 800; }
 #entrar button:disabled { opacity: .6; }
 #entrar #erro { color: var(--tomate); min-height: 1.55em; }
 
