@@ -36,7 +36,7 @@ button.p{background:var(--vinho);border-color:var(--vinho);color:#fff}form butto
 @media(max-width:640px){html,body,main{height:auto}main{grid-template-columns:minmax(0,1fr)}#chat{height:74vh;min-height:440px}#lado{padding:20px 16px}}
 </style></head><body>
 <header><div><h1>Ensaio com IA local</h1><p>Escreva como se fosse o cliente. Quem responde é a IA deste computador. Nada vai ao WhatsApp nem à cozinha.</p></div>
-<div class="fila"><button id="copiar">Copiar conversa</button><button id="nova">Nova conversa</button></div></header>
+<div class="fila"><a href="/varios" style="color:#fff;font-weight:600;align-self:center">Vários chats</a><button id="copiar">Copiar conversa</button><button id="nova">Nova conversa</button></div></header>
 <main><section id="chat" aria-label="Conversa"><div id="lista" aria-live="polite"></div><p id="aviso" role="status"></p>
 <div id="ideias"></div>
 <form id="f"><label for="texto" aria-label="Mensagem do cliente">cliente $</label><input id="texto" autocomplete="off" enterkeyhint="send"><button class="p" id="enviar">Enviar</button></form></section>
