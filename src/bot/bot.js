@@ -30,7 +30,7 @@ globalThis.Bot = (() => {
       const simples = achar(`misto ${s}`), x = achar(`x misto de ${s}`);
       if (!simples || !x || c.duvidas?.includes(s)) return [];
       const falou = [...fala.matchAll(new RegExp(`(\\w+ )?\\bmistos? (?:de|com) ${s}\\b`, 'g'))].some(m => !/^(x|pastel|pasteis|pao|paes|paozinho|paezinhos|pizza|residencial) $/.test(m[1] ?? ''));
-      const jaDisse = new RegExp(`\\b(x mistos? de ${s}|(sem|com) carne(?! de sol))\\b`).test(fala) || [simples, x].some(i => new RegExp(`\\b${Object.values(i.precos)[0] / 100}\\b`).test(fala));
+      const jaDisse = new RegExp(`\\b(x mistos? de ${s}|(sem|com) carne(?! de sol))\\b`).test(fala) || [simples, x].some(i => { const v = Object.values(i.precos)[0] / 100; return new RegExp(`\\b(?:de|r) ${v}\\b|\\b${v} (?:reais|real|conto)`).test(fala); }); // só preço: 'rua 12' não conta
       const nomes = [norm(simples.nome), norm(x.nome)];
       return falou && !jaDisse && p.itens.some(i => nomes.includes(norm(i?.nome))) ? [{ s, simples, x, nomes }] : [];
     });
