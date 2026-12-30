@@ -9,6 +9,7 @@ import { criarPerguntarLocal, DESLIGADA } from './ia-local.js';
 
 const NOVA_APOS = 6 * 3600_000;     // sem mensagens por 6 h, começa outra conversa
 const APAGAR_APOS = 24 * 3600_000;  // a conversa sai daqui depois de 1 dia e fica só no histórico (historico.js)
+const ESPERAR_DECISAO = 40_000;    // confirmar ou recusar pelo app Conversas; menos que VALIDADE_DECISAO (fila.js)
 const DESISTIR_APOS = 60 * 60_000;
 const MAX_MENSAGENS = 120;
 const FOTO = { pizzas: 5, paes: 2, pasteis: 3, sanduiches: 6, bebidas: 4 };
@@ -63,7 +64,7 @@ export class Conversa extends DurableObject {
   async #guardar() {
     if (!this.s?.c.msgs.length) return;
     this.s.hid ??= crypto.randomUUID();
-    const { n, digitando, enviando, ...v } = this.#copia();
+    const { n, digitando, enviando, comanda, decisao, avisoDecisao, ...v } = this.#copia();
     return this.env.HISTORICO.getByName('loja').guardar(v);
   }
   #copia() {
@@ -73,6 +74,7 @@ export class Conversa extends DurableObject {
       pedidoId: s.enviado ? s.pedidoId : '', enviando: !!s.retida, digitando: !!s.prazos.responder || !!this.pensando,
       msgs: c.msgs.map(m => ({ de: m.de, texto: m.audio && !m.texto ? '[Áudio]' : m.texto, hora: m.hora, ...(m.id && { id: m.id }), ...(m.envio && { envio: m.envio }),
         ...(m.audio && m.id && { audio: true }), ...(m.midia && { midia: m.midia.tipo || 'arquivo' }), ...(m.fotos && { fotos: m.fotos.map(f => `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg`) }) })),
+      ...(c.estado === 'conferir' && !s.retida && { comanda: s.comanda, decisao: s.decisao?.acao, avisoDecisao: s.avisoDecisao }),
       pedido: c.pedido, conta: { linhas: v.linhas, bairro: v.bairro?.nome ?? '', taxa: v.taxa, maquina: v.maquina, total: v.total, troco: v.troco, falta: v.falta },
     };
   }
@@ -138,8 +140,8 @@ export class Conversa extends DurableObject {
     await this.#salvarEPublicar();
   }
 
-  /** Atendente na aba "Responder" do app: responder, assumir, devolver, cadastro, nova ou, só no app Conversas, apagar. */
-  async comando({ id, tipo, texto }) {
+  /** Atendente na aba "Responder" do app: responder, assumir, devolver, cadastro ou nova. Só no app Conversas: confirmar, recusar e apagar. */
+  async comando({ id, tipo, texto, versao }) {
     const s = this.s, nao = erro => ({ ok: false, erro });
     if (!s) return ['nova', 'apagar'].includes(tipo) ? { ok: true } : nao('Esta conversa já foi encerrada.');
     s.feitos ??= [];
@@ -171,6 +173,17 @@ export class Conversa extends DurableObject {
         s.recusadoPelaComanda = false; s.falhas = 0; s.vez++;
         if (c.msgs.at(-1)?.de === 'cliente') s.prazos.responder = Date.now();
       }
+    } else if (tipo === 'confirmar' || tipo === 'recusar') {
+      const ligada = await this.env.FILA.getByName('loja').ligada();
+      if (this.s !== s || c !== s.c || c.estado !== 'conferir' || !s.comanda || s.retida) return nao('Este pedido não está mais esperando conferência.');
+      if (s.decisao) return s.decisao.acao === tipo ? { ok: true } : nao('Espere a comanda responder.');
+      if (s.comanda.versao !== versao) return nao('O pedido mudou. Confira de novo.');
+      if (!ligada) return nao('O computador da loja está desligado ou sem internet. O pedido continua esperando.');
+      // Quem decide é a comanda: ela só aceita a versão que a pessoa viu, e uma vez só.
+      s.decisoes = (s.decisoes ?? 0) + 1;
+      s.decisao = { acao: tipo, id: `${s.pedidoId}.d${s.decisoes}` }; s.avisoDecisao = '';
+      s.paraFila.push({ id: s.decisao.id, tipo: 'decisao', metodo: 'POST', caminho: '/bot/decisao', corpo: { pedidoId: s.pedidoId, acao: tipo, versao } });
+      s.prazos.fila = Date.now(); s.prazos.decidir = Date.now() + ESPERAR_DECISAO;
     } else if (tipo === 'cadastro') s.cadastro = texto.slice(0, 300);
     else if (tipo === 'nova' || tipo === 'apagar') {
       if (s.retida || (c.estado === 'conferir' && s.enviado)) return nao('Confirme ou recuse o pedido antes de encerrar esta conversa.');
@@ -218,10 +231,26 @@ export class Conversa extends DurableObject {
     return m?.midia ?? (m?.audio ? { id: m.audio, tipo: m.tipoAudio ?? 'audio/ogg' } : null);
   }
 
+  /** Guarda o pedido como está na comanda, para conferir pelo app Conversas. Comanda antiga não manda "versao". */
+  #verComanda({ versao, numero, total, comanda }) {
+    const nova = versao && comanda ? { versao, numero, total, ...comanda } : null, s = this.s;
+    if (JSON.stringify(nova) === JSON.stringify(s.comanda ?? null)) return false;
+    s.comanda = nova;
+    return true;
+  }
+
   /** Resposta da comanda a uma tarefa: cadastro do cliente, pedido enviado ou situação do pedido. */
   async daComanda({ tipo, id, status, corpo }) {
     const s = this.s;
     if (!s) return;
+    if (tipo === 'decisao') {
+      if (s.decisao?.id === id) {
+        s.decisao = null; delete s.prazos.decidir;
+        if (status !== 200) s.avisoDecisao = `${Array.isArray(corpo.erros) ? corpo.erros.join('; ') : `A comanda respondeu com erro ${status}`}.`;
+      }
+      // O corpo já diz a situação do pedido, também quando a comanda não aceitou.
+      if (corpo.estado) { tipo = 'situacao'; status = 200; }
+    }
     if (tipo === 'cliente') {
       if (id === 'cliente-' + s.pedidoId) {
         s.semCadastro = false; // a IA esperava o endereço do cliente para começar
@@ -235,6 +264,7 @@ export class Conversa extends DurableObject {
       s.retida = null; delete s.prazos.avisar; delete s.prazos.desistir;
       if (status === 200) {
         this.#mandar(...falas);
+        this.#verComanda(corpo);
         await this.env.FILA.getByName('loja').acompanhar(s.pedidoId, s.nome);
       } else {
         console.error('A comanda recusou o pedido', status);
@@ -243,7 +273,11 @@ export class Conversa extends DurableObject {
         const erros = Array.isArray(corpo.erros) ? corpo.erros.join('; ') : `erro ${status}`;
         this.#pessoa(`A comanda não aceitou o pedido: ${erros}.`, CHAMAR);
       }
-    } else if (tipo === 'situacao' && status === 200 && corpo.estado !== 'conferir') {
+    } else if (tipo === 'situacao' && status === 200 && corpo.estado === 'conferir') {
+      // Pergunta a cada 10 segundos: só grava quando alguém mexeu na comanda.
+      const mudou = !s.retida && this.#verComanda(corpo);
+      if (!mudou && id === s.pedidoId) return;
+    } else if (tipo === 'situacao' && status === 200) {
       await this.env.FILA.getByName('loja').esquecer(s.pedidoId);
       // Uma mudança do pedido já está a caminho da comanda: a resposta dela decide.
       if (s.retida) return;
@@ -274,6 +308,12 @@ export class Conversa extends DurableObject {
       this.pensando = true; // aparece como "digitando" no app
       try { await this.#responder(); } finally { this.pensando = false; }
       if (!this.s) return; // encerrada pelo app enquanto o bot pensava
+    }
+    if (venceu('decidir') && this.s.decisao) {
+      const s = this.s, voltou = await this.env.FILA.getByName('loja').cancelar(s.decisao.id);
+      s.decisao = null;
+      s.avisoDecisao = voltou ? 'O computador da loja não respondeu. O pedido continua esperando.' : 'O computador da loja recebeu, mas não respondeu. Espere um pouco antes de tentar de novo.';
+      if (this.s !== s) return;
     }
     if (venceu('avisar') && this.s.retida) this.#dizer(SEM_LOJA);
     if (venceu('desistir') && this.s.retida) {
@@ -386,6 +426,7 @@ export class Conversa extends DurableObject {
       return this.#nota('A comanda ainda não está ligada, então o pedido parou aqui.');
     }
     s.enviado = pedido;
+    s.comanda = s.decisao = null; s.avisoDecisao = ''; delete s.prazos.decidir;
     s.envios = (s.envios ?? 0) + 1;
     s.tarefa = `${s.pedidoId}.${s.envios}`;
     // O cliente só recebe "pedido anotado" depois que a loja responder.

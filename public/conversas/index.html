@@ -58,6 +58,10 @@
         <p id="motivo" hidden></p>
         <button id="estado" class="barra" type="button" aria-controls="pedido"></button>
         <p id="falha" role="alert" hidden></p>
+        <div id="decidir" hidden>
+          <button id="confirmar-pedido" type="button"></button>
+          <button id="recusar-pedido" type="button">Recusar</button>
+        </div>
         <p id="encerrada" hidden>Conversa encerrada. Se o cliente escrever de novo, dá para responder por aqui.</p>
         <button id="assumir" type="button" hidden>Assumir para responder</button>
         <form id="responder" hidden>
@@ -70,9 +74,9 @@
 </div>
 <dialog id="confirmar" aria-labelledby="pergunta">
   <h2 id="pergunta"></h2>
-  <p>As mensagens, as fotos e os áudios deste cliente somem daqui para sempre. No WhatsApp e na comanda nada muda.</p>
+  <p id="consequencia"></p>
   <p id="recusa" role="alert" hidden></p>
-  <div><button id="desistir" type="button">Cancelar</button><button id="apagar-mesmo" type="button">Apagar tudo</button></div>
+  <div><button id="desistir" type="button">Cancelar</button><button id="fazer" type="button"></button></div>
 </dialog>
 <script src="app.js" type="module"></script>
 </body>
