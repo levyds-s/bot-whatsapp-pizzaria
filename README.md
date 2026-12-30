@@ -27,7 +27,7 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 
 ## App "Conversas"
 
-`/conversas/` é um app só para ler, no celular, tudo o que o bot e os clientes escreveram, mesmo fora do Wi-Fi e com o computador da loja desligado. No iPhone: abrir no Safari, Compartilhar, "Adicionar à Tela de Início". A página (`public/conversas/`) é pública e não tem dados; `src/painel.js` só entrega as conversas a quem entrou com `CONVERSAS_SENHA`. A entrada vale 30 dias, 10 senhas erradas bloqueiam aquela rede por 15 minutos, e trocar a senha derruba todos os celulares. Mostra as mesmas conversas do app da comanda, com o mesmo prazo de 24 h.
+`/conversas/` é um app para ler, no celular, tudo o que o bot e os clientes escreveram, e para assumir uma conversa, responder e devolver ao bot, mesmo fora do Wi-Fi e com o computador da loja desligado. No iPhone: abrir no Safari, Compartilhar, "Adicionar à Tela de Início". A página (`public/conversas/`) é pública e não tem dados; `src/painel.js` só entrega as conversas a quem entrou com `CONVERSAS_SENHA`. A entrada vale 30 dias, 10 senhas erradas bloqueiam aquela rede por 15 minutos, e trocar a senha derruba todos os celulares. Mostra as mesmas conversas do app da comanda, com o mesmo prazo de 24 h.
 
 ## Segredos (painel do Cloudflare, tipo Secret, nunca no código)
 

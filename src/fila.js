@@ -83,7 +83,7 @@ export class Fila extends DurableObject {
     return { tudo, ate: ultimo, lista };
   }
 
-  /** Para o app Conversas, que só lê. */
+  /** Para o app Conversas (src/painel.js). */
   async conversas(desde) { return this.#conversasDesde(desde); }
 
   /** Conta a tentativa antes de conferir a senha. false = passou do limite; espera 15 minutos. */
