@@ -19,6 +19,21 @@ const CURTO = `
 - Escreva o JSON em uma linha só, sem espaços sobrando. Repita sempre no pedido o que já foi dito, como troco e observações. Nome só na retirada: na entrega, nunca peça.
 - "resumo": 1 ou 2 frases curtas.`;
 
+// Só as mudanças: o bot.js guarda o pedido e junta com o que vier. O resumo do atendente é montado pelo código.
+const MUDANCAS = `RESPONDA SÓ COM UM JSON, em uma linha só e sem espaços sobrando. A última mensagem traz o "Pedido até agora", que já está guardado: em "pedido", escreva só o que falta saber ou o que MUDOU agora.
+{"pedido":{"tipo":"entrega"|"retirada"|null,"cliente":"","endereco":"rua e número","referencia":"","bairro":"","pagamento":"dinheiro"|"pix"|"credito"|"debito"|"cartao"|null,"trocoPara":null,"itens":[{"nome":"nome exato do cardápio","categoria":"categoria no cardápio","tamanho":"tamanho do cardápio, ou vazio se tem preço único","segundoSabor":"","borda":"","qtd":1,"obs":""}],"obs":""},"clienteConfirmou":false,"atendente":null,"cardapio":"","resposta":"texto para o cliente","atencao":""}
+- "itens": se entrar, sair ou mudar qualquer item, escreva a lista INTEIRA, com os itens que continuam. Se nenhum item mudou, deixe "itens" de fora.
+- Nos itens, deixe "obs" de fora quando não houver. "segundoSabor" é a outra metade da pizza meio a meio: um item só, nunca duas pizzas.
+- "cliente": na retirada, escreva o nome assim que o cliente disser, mesmo que tenha vindo na primeira mensagem.
+- "tipo": se o cliente já disse o que quer ou o endereço e não falou em buscar, é "entrega".
+- Nome ("cliente") só na retirada: na entrega, nunca peça.
+- "clienteConfirmou": true só se a última mensagem confirma a comanda mostrada sem mudar nada. Se ele mudar algo (até o pagamento), é false e a comanda é mostrada de novo.
+- Não pergunte de novo o que já está no "Pedido até agora", como o pagamento, o troco, a quantidade ou o endereço.
+- Adicional pago (bacon a mais, adicional de catupiry) é item da categoria "Adicionais", nunca só observação.
+- Com "atendente", diga na resposta que vai chamar alguém da equipe.
+- Antes de o cliente confirmar a comanda, nunca diga que o pedido foi anotado ou que já vai para a cozinha.
+- "atencao": só o que o atendente precisa saber e não está no pedido, em uma frase curta (pressa, dúvida, combinado). Quase sempre fica de fora.`;
+
 /** Lê o JSON do modelo e troca o campo "cardapio" pela marca que o bot.js entende. */
 export function lerResposta(texto) {
   const { cardapio, ...r } = JSON.parse(texto);
@@ -26,10 +41,17 @@ export function lerResposta(texto) {
   return r;
 }
 
-/** O que vai para a IA local. As regras fixas ficam separadas: o modelo guarda essa parte e responde mais rápido. */
-export function montarPergunta(cfg, turnos, { curto = false } = {}) {
+/**
+ * O que vai para a IA local. As regras fixas ficam separadas: o modelo guarda essa parte e responde mais rápido.
+ * mudancas: a resposta traz só o que mudou em "atual", o pedido guardado.
+ */
+export function montarPergunta(cfg, turnos, { curto = false, mudancas = false, atual = null } = {}) {
   const fixas = Bot.regras({ ...cfg, dia: '', hora: '', cadastro: '', falta: '' });
   const jaTem = new Set(fixas.split('\n'));
   const agora = Bot.regras(cfg).split('\n').filter(l => !jaTem.has(l)).join('\n');
+  if (mudancas) {
+    const corte = fixas.indexOf('RESPONDA SÓ COM UM JSON'), fim = fixas.indexOf('Não ponha em "itens"', corte);
+    return { fixas: `${fixas.slice(0, corte)}${MUDANCAS}\n${fixas.slice(fim)}\n\n${REFORCO}`, agora, mensagens: turnos.slice(1), formato: formatoEstrito({ mudancas, atual }) };
+  }
   return { fixas: `${fixas}\n\n${REFORCO}${curto ? CURTO : ''}`, agora, mensagens: turnos.slice(1), formato: formatoEstrito() }; // o primeiro turno são as regras
 }

@@ -65,7 +65,7 @@ function ligar() {
       try { r = { texto: await chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, vaga, signal: AbortSignal.timeout(80_000) }) }; }
       catch (e) { r = { erro: e.message }; }
       registrar(r.erro ? 'Falhou: ' + r.erro : `Respondeu em ${((Date.now() - t0) / 1000).toFixed(1)} s`); // nada da conversa aparece aqui
-      if (ws.readyState === 1) ws.send(JSON.stringify({ id: p.id, ...r }));
+      if (ws.readyState === 1) ws.send(JSON.stringify({ id: p.id, ms: Date.now() - chegou, ...r }));
     });
   };
   ws.onerror = () => {};

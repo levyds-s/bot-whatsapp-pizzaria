@@ -82,4 +82,22 @@ await t('sim na hora só fecha logo depois da comanda',async()=>{
   const e=await abre('Anotei![[COMANDA]]Tudo certo?');await diz(e,'demora muito?',R({resposta:'Até 60 minutos.'}));assert.equal(await diz(e,'ok',R({resposta:'Posso confirmar?'})),1);assert.equal(e.estado,'bot');
   const g=await abre('Anotei!',P({pagamento:null}));assert.equal(await diz(g,'no pix',R()),0);assert.equal(g.pedido.pagamento,'pix');assert.equal(g.estado,'conferir');
   const h=await abre('Anotei!',P({pagamento:null}));assert.equal(await diz(h,'dinheiro',R({pedido:P({pagamento:'dinheiro'}),resposta:'Precisa de troco?'})),1);assert.equal(h.estado,'bot')});
+await t('resposta só com o que mudou: junta ao pedido e monta o resumo',async()=>{
+  const curta=(pedido,o={})=>({resposta:'Certo!',pedido,clienteConfirmou:false,atendente:null,...o}),c=conv('quero');
+  await responder(c,{},fila(curta(P())));await responder(c,{},fila(curta({pagamento:'credito'})));
+  assert.equal(c.pedido.endereco,'Rua A, 10');assert.equal(c.pedido.pagamento,'credito');assert.equal(c.pedido.itens.length,1);
+  await responder(c,{},fila(curta({itens:[{nome:'Mista',tamanho:'P',qtd:1}]})));
+  assert.equal(c.pedido.itens.length,1);assert(c.resumo.includes('Mista'));assert(c.resumo.includes('antes era 1x Pizza Calabresa'));
+  await responder(c,{},fila(curta({},{clienteConfirmou:true})));assert.equal(c.estado,'conferir')});
+await t('frase cortada antes da comanda',async()=>{const c=conv('quero');await responder(c,{},fila(R({resposta:'Anotei! O total ficou em [[COMANDA]]. Quer mais alguma coisa?'})));const x=c.msgs.at(-1).texto;assert(!/total ficou/i.test(x));assert(!/\n\.|^\./m.test(x));assert(x.includes('Quer mais alguma coisa?'))});
+await t('adicional na observação é corrigido; sim não muda a comanda; cartão mostra de novo',async()=>{
+  const c=conv('x-egg com bacon a mais');const f=fila(R({pedido:P({itens:[{nome:'X-Egg',qtd:1,obs:'bacon a mais'}]})}),R({pedido:P({itens:[{nome:'X-Egg',qtd:1},{nome:'Bacon',categoria:'Adicionais',qtd:1}]})}));
+  await responder(c,{},f);assert.equal(f.n,2);assert.equal(c.estado,'bot');assert(c.msgs.at(-1).texto.includes('Bacon'));
+  c.msgs.push({de:'cliente',texto:'sim'});const g=fila(R({resposta:'Ok',pedido:P({itens:[{nome:'X-Egg',qtd:1,obs:'com bacon'},{nome:'Bacon',categoria:'Adicionais',qtd:1}]}),clienteConfirmou:true}));
+  await responder(c,{},g);assert.equal(c.estado,'conferir');assert.equal(c.pedido.itens[0].obs??'','');
+  const d=conv('quero'),k={cartao:'1,00'};await responder(d,k,fila(R()));d.msgs.push({de:'cliente',texto:'melhor no cartão'});await responder(d,k,fila(R({pedido:P({pagamento:'credito'}),clienteConfirmou:true})));
+  assert.equal(d.estado,'bot');assert(d.msgs.at(-1).texto.includes('Seu pedido'));
+  const e=conv('desconto?');await responder(e,{},fila(R({resposta:'Vou ver isso.',atendente:'desconto'})));assert(e.msgs.at(-1).texto.includes('equipe'))});
+await t('tira pergunta de pagamento já dito e cozinha antes do sim',async()=>{const c=conv('2 bauru, pix');await responder(c,{},fila(R({resposta:'Anotei! Já estou enviando para a cozinha. Vai ser por Pix mesmo?[[COMANDA]]Tudo certo?'})));const x=c.msgs.at(-1).texto;assert(!x.includes('cozinha'));assert(!x.includes('Pix mesmo'));assert(x.startsWith('Anotei!'));assert(x.includes('Seu pedido'));assert(x.includes('Tudo certo?'))});
+await t('frases de preparo que valem ficam',async()=>{for(const [frase,fica] of [['O preparo começa assim que você mandar o comprovante.',true],['Leva até 60 minutos, contando o preparo.',true],['Vai para a cozinha depois que você confirmar?',true],['Já mandei para a cozinha.',false],['Seu pedido já está em preparo.',false],['Estou enviando seu pedido.',false]]){const c=conv('quanto tempo leva o preparo?');await responder(c,{},fila(R({resposta:'Certo! '+frase,pedido:P({pagamento:null})})));assert.equal(c.msgs.at(-1).texto.includes(frase),fica,frase)}});
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');
