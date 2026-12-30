@@ -70,6 +70,18 @@ globalThis.Bot = (() => {
     }
     return erros;
   }
+  // Frases que a IA às vezes escreve e não valem aqui: pergunta de pagamento já respondido,
+  // e "vai para a cozinha" antes de o cliente confirmar. As marcas [[...]] ficam sempre.
+  function semFrasesErradas(texto, p) {
+    const pago = p.pagamento && (p.pagamento !== 'dinheiro' || p.trocoPara != null);
+    const ruim = f => {
+      const n = norm(f);
+      if (pago && f.includes('?') && /\b(pix|cartao|credito|debito|dinheiro|pagamento|pagar|troco)\b/.test(n) && !/\b(comprovante|chave)\b/.test(n)) return true;
+      return /\b(cozinha|preparo|preparando|(enviando|mandando|mandei|enviei|encaminhei|encaminhando) (seu |o )?pedido|pedido (anotado|confirmado|enviado))\b/.test(n);
+    };
+    const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
+    return limpo.replace(/\[\[[^\]]*\]\]/g, '').trim() ? limpo : texto.trim();
+  }
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -395,7 +407,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (c.estado === 'conferir' && jaVista) { dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim()); return r; }
     c.estado = 'bot';
     // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
-    let texto = r.resposta.trim().replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:]+/g, '$1');
+    let texto = semFrasesErradas(r.resposta, p).replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:]+/g, '$1');
     if (v.mostravel) {
       if (!texto.includes('[[COMANDA]]') && !jaVista) texto += '\n\n[[COMANDA]]\n\n' + (v.completo ? 'Tudo certo?' : 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?');
       if (texto.includes('[[COMANDA]]')) c.mostrada = marca(p);
