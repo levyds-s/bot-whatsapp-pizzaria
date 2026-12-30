@@ -62,6 +62,10 @@ const testes = {
     assert.equal((await t.meta('oi', { numero: '999' })).status, 200);
     await espera(700); assert.equal(t.claude.length, 0); assert.equal(t.saiu.length, 0);
   },
+  'mensagem simples não espera a pausa inteira nem usa a IA': [{ JUNTAR_MS: '6000' }, async t => {
+    const t0 = Date.now(); await t.meta('manda o cardápio'); await ate(() => t.saiu.some(m => m.type === 'image'), 'fotos', 5000);
+    assert(Date.now() - t0 < 5000); assert.equal(t.claude.length, 0);
+  }],
   'junta mensagens seguidas, descarta repetidas e pede no formato certo': async t => {
     t.respostas.push(R({ resposta: 'Boa noite!', pedido: pedido({ itens: [], endereco: '', bairro: '', tipo: null, pagamento: null }) }));
     await t.meta('quero pedir', { id: 'x' }); await t.meta('quero pedir', { id: 'x' }); await t.meta('boa noite');

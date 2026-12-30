@@ -265,6 +265,9 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     return null;
   }
 
+  /** Mensagem completa, que não costuma vir em pedaços: dá para esperar menos antes de responder. Depois de "oi" quase sempre vem mais. */
+  const completa = (c, cfg) => !!naHora(c, cfg) && !SO_OI.test(norm(c.msgs.at(-1).texto));
+
   // conversa: objeto de nova(); perguntar(turnos) -> objeto JSON do modelo.
   async function responder(c, cfg, perguntar) {
     const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + m.texto }))];
@@ -340,5 +343,5 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     const parcial = v.linhas.map(x => `${x.qtd}x ${x.nome}`).concat(v.linhas.length ? ['', `*Total:* ${valor}`] : []).join('\n');
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
   }
-  return { nova, validar, comanda, regras, responder, brl, PAG };
+  return { nova, validar, comanda, regras, responder, completa, brl, PAG };
 })();

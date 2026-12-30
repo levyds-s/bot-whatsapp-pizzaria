@@ -61,6 +61,8 @@ await t('mensagem simples responde na hora, sem a IA',async()=>{
   for(const x of ['oi quero uma calabresa g','cardápio de pizzas','quanto é a calabresa?','quanto é a calabresa g e o bauru','quanto é a entrega?','quanto é a pizza','boa noite, tem pastel?','manda o cardápio e 2 bauru','sim','pix'])assert(await usa(conv(x))>0,x);
   assert(await usa(conv('oi'),{hora:'15:00',dia:'sexta-feira'})>0);assert(await usa(conv('quanto é o bauru?'),{falta:'bauru'})>0);
   const o=conv('oi');await usa(o);o.msgs.push({de:'cliente',texto:'oi'});assert(await usa(o)>0)});
+await t('espera menos só quando a mensagem está completa',()=>{
+  assert.deepEqual(['cardápio','quanto é o bauru?','oi','boa noite','uma calabresa g'].map(x=>Bot.completa(conv(x),{})),[true,true,false,false,false]);assert.equal(Bot.completa({...nova(),msgs:[{de:'cliente',audio:'a'}]},{}),false)});
 await t('sim na hora só fecha logo depois da comanda',async()=>{
   const abre=async(resposta,ped=P())=>{const c=conv('quero');await responder(c,{},fila(R({resposta,pedido:ped})));return c};
   const diz=async(c,texto,r)=>{c.msgs.push({de:'cliente',texto});const f=fila(r,r);await responder(c,{},f);return f.n};
