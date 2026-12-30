@@ -66,7 +66,11 @@ await t('adicional que ninguém pediu não é cobrado',async()=>{
   const c=conv('uma mista grande','e coloca borda de cheddar'),f=fila(R({pedido:m('Bacon')}),R({pedido:m()}));await responder(c,{},f);assert.equal(f.n,2);assert(!c.msgs.at(-1).texto.includes('Bacon'));assert.equal(c.pedido.itens.length,1);
   for(const [fala,nome] of [['mista com bacon','Bacon'],['põe beicon','Bacon'],['com catupiri a mais','Catupiry'],['mais 2 ovos','Ovo'],['extra de mussarela','Queijo'],['com carne a mais','Carne de sol'],['batata palha','Batata palha']]){const d=conv(fala),g=fila(R({pedido:m(nome)}));await responder(d,{},g);assert.equal(g.n,1,fala);assert.equal(d.pedido.itens.length,2)}
   const e=conv('uma mista');e.msgs.push({de:'bot',texto:'Quer pôr bacon?'},{de:'cliente',texto:'quero'});const h=fila(R({pedido:m('Bacon')}));await responder(e,{},h);assert.equal(h.n,1)});
+await t('adicional que já é item sai da observação',async()=>{
+  const x=(obs,o='',...mais)=>P({itens:[{nome:'X-Burguer',qtd:1,obs},{nome:'Ovo',categoria:'Adicionais',qtd:1,obs:o},...mais]});
+  for(const [p,fica] of [[x('com mais um ovo','no X-Burguer'),''],[x('sem salada, ovo a mais'),'sem salada'],[x('sem ovo'),'sem ovo'],[x('ovo bem passado'),'ovo bem passado'],[x('com ovo','',{nome:'Bauru',qtd:1}),'com ovo']]){const c=conv('x-burg com mais um ovo');await responder(c,{},fila(R({pedido:p})));assert.equal(c.pedido.itens[0].obs,fica);assert.equal(c.pedido.itens[1].nome,'Ovo')}});
 await t('a comanda não pede para conferir duas vezes',async()=>{
+  const e=conv('x');await responder(e,{},fila(R({resposta:'Confirma o pedido?'})));assert(e.msgs.at(-1).texto.includes('Total:')&&!e.msgs.at(-1).texto.includes('Tudo certo?'));
   const c=conv('x');await responder(c,{},fila(R({resposta:'Confere se o pedido tá certinho?\n\n[[COMANDA]]\n\nTudo certo?'})));assert(!c.msgs.at(-1).texto.includes('Tudo certo?'));
   const d=conv('x');await responder(d,{},fila(R({resposta:'Anotei!\n\n[[COMANDA]]\n\nTudo certo?'})));assert(d.msgs.at(-1).texto.endsWith('Tudo certo?'))});
 await t('misto-bacon é o sem carne, mesmo que a IA erre',async()=>{
