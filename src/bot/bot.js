@@ -441,7 +441,9 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (vezes >= 2) r = { ...r, resposta: CHAMAR, atendente: 'O cliente mora no Bôto e não disse se é antes ou depois da pista. A taxa muda.' };
       else {
         c.pedido = p; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
-        dizer((perguntou(c) && !/\[\[(COMANDA|TOTAL)|\bpista\b/i.test(r.resposta) ? semFrasesErradas(r.resposta, p).trim() + '\n\n' : '') + LADO);
+        // Se ele perguntou outra coisa, a resposta vem antes, sem as frases sobre a pista ou sobre confirmar.
+        const resto = perguntou(c) ? semFrasesErradas(r.resposta, p).replace(/\[\[(?:COMANDA|TOTAL)\]\]/g, '\n').split(/(?<=[?!.])\s+|\n+/).filter(x => norm(x) && !/\bpista\b/.test(norm(x)) && !CONFIRMA.test(norm(x)) && !/\b(total|confirmar)\b/.test(norm(x))).join(' ').trim() : '';
+        dizer((resto ? resto + '\n\n' : '') + LADO);
         return r;
       }
     }

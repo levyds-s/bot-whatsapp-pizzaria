@@ -87,7 +87,7 @@ await t('no Bôto, só vale o lado da pista que o cliente disse',async()=>{
   c.msgs.push({de:'cliente',texto:'depois'});await responder(c,{},fila(R({pedido:b(APOS)})));assert.equal(c.pedido.bairro,APOS);assert(c.msgs.at(-1).texto.includes('Seu pedido'));
   const d=conv('calabresa G, rua A 10, Bôto antes da pista, pix');await responder(d,{},fila(R({pedido:b(ATE)})));assert.equal(d.pedido.bairro,ATE);
   const g=conv('calabresa G, rua A 10, no Bôto, pix');for(let i=0;i<3;i++){await responder(g,{},fila(R({pedido:b(ATE),resposta:'É até a pista mesmo?',clienteConfirmou:true})));g.msgs.push({de:'cliente',texto:'sim'})}assert.equal(g.estado,'atendente');
-  const h=conv('calabresa G, rua A 10, no Bôto, pix. demora quanto?');await responder(h,{},fila(R({pedido:b(ATE),resposta:'Até 60 minutos.'})));assert(/^Até 60 minutos\.\n\nNo Bôto/.test(h.msgs.at(-1).texto));
+  const h=conv('calabresa G, rua A 10, no Bôto, pix. demora quanto?');await responder(h,{},fila(R({pedido:b(ATE),resposta:'Até 60 minutos. Posso confirmar seu pedido?\n\nÉ até a pista mesmo?'})));assert(/^Até 60 minutos\.\n\nNo Bôto/.test(h.msgs.at(-1).texto));
   const e=conv('calabresa G no pix');await responder(e,{cadastro:'Rua A, 10, bairro '+ATE},fila(R({pedido:b(ATE)})));assert.equal(e.pedido.bairro,ATE)});
 await t('adicional que era item não vira observação de graça',async()=>{
   const x=(o,...a)=>P({itens:[{nome:'X-Burguer',qtd:1,obs:o},...a,{nome:'Bauru',qtd:1}]}),ovo={nome:'Ovo',categoria:'Adicionais',qtd:1,obs:'no X-Burguer'};
