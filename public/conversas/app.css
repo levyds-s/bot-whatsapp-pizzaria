@@ -127,6 +127,7 @@ header > :first-child { flex: 1; }
 #confirmar div { display: flex; gap: 10px; margin-top: 18px; }
 #confirmar button { flex: 1; height: 48px; border: 0; border-radius: 10px; background: var(--linha); font-weight: 700; }
 #confirmar #fazer { background: var(--tomate); color: var(--fundo); }
+#confirmar #fazer.bom { background: var(--manjericao); }
 #confirmar button:disabled { opacity: .5; }
 #assumir { display: block; width: calc(100% - 24px); height: 48px; margin: 10px 12px; border: 0; border-radius: 10px; background: var(--linha); font-weight: 800; }
 #assumir:disabled, #devolver:disabled, #responder button:disabled { opacity: .5; }
@@ -150,6 +151,11 @@ header > :first-child { flex: 1; }
 #confirmar-pedido { flex: 1; min-width: 0; background: var(--manjericao); color: var(--fundo); }
 #recusar-pedido { flex: none; padding: 0 18px; background: var(--linha); color: var(--tomate); }
 #decidir button:disabled { opacity: .5; }
+#andar { padding: 10px 12px 0; }
+#andar button { width: 100%; min-height: 52px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--manjericao); color: var(--fundo); font-weight: 800; }
+#andar button + button, #andar p + button, #andar button + p { margin-top: 8px; }
+#andar button:disabled { opacity: .5; }
+#andar p { padding: 0 4px; color: var(--tomate); font-size: 14px; }
 #pedido p { white-space: pre-wrap; overflow-wrap: anywhere; }
 #pedido .item { display: flex; gap: 12px; }
 #pedido .item::after { content: attr(data-valor); flex: none; order: 3; }

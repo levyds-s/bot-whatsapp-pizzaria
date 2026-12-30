@@ -3,7 +3,7 @@
 import { mesmoTexto, assinar } from './seguranca.js';
 import { baixar } from './whatsapp.js';
 
-const COMANDOS = ['responder', 'assumir', 'devolver', 'confirmar', 'recusar']; // encerrar e mudar itens ou cadastro, só no app da comanda
+const COMANDOS = ['responder', 'assumir', 'devolver', 'confirmar', 'recusar', 'andar']; // encerrar e mudar itens ou cadastro, só no app da comanda
 const BISCOITO = 'conversas', DURA = 30 * 86400, MINIMO = 12;
 // Só estes abrem na tela. O resto (HTML, SVG...) poderia rodar código com a sessão aberta: vai como arquivo.
 const ABRE = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|application\/pdf)$/;
@@ -33,12 +33,12 @@ async function entrar(req, env) {
   return json({ ok: true }, 200, await entrada(env));
 }
 
-/** Assumir a conversa, responder o cliente, devolver ao bot, confirmar ou recusar o pedido. O mesmo id nunca é feito duas vezes. */
+/** Assumir a conversa, responder o cliente, devolver ao bot, confirmar ou recusar o pedido, marcar que ficou pronto ou saiu. O mesmo id nunca é feito duas vezes. */
 async function comando(req, env) {
   const c = await req.json().catch(() => null);
   if (!COMANDOS.includes(c?.tipo) || typeof c.id !== 'string' || !/^[\w-]{8,64}$/.test(c.id) || typeof c.conversa !== 'string') return json({ erro: 'Comando inválido.' }, 400);
   try {
-    const r = await env.CONVERSA.getByName(c.conversa).comando({ id: c.id, tipo: c.tipo, texto: typeof c.texto === 'string' ? c.texto : '', versao: Number(c.versao) || 0 });
+    const r = await env.CONVERSA.getByName(c.conversa).comando({ id: c.id, tipo: c.tipo, texto: typeof c.texto === 'string' ? c.texto : '', versao: Number(c.versao) || 0, pedido: typeof c.pedido === 'string' ? c.pedido : '' });
     return r.ok ? json({ ok: true }) : json({ erro: r.erro }, 409);
   } catch (e) { console.error('Comando do app Conversas falhou:', e.message); return json({ erro: 'O bot não conseguiu fazer isso agora. Tente de novo.' }, 500); }
 }

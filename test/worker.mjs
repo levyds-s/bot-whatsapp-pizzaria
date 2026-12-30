@@ -507,6 +507,42 @@ const testes = {
     const r = await manda('confirmar', 1); assert.equal(r[0], 409); assert(r[1].includes('desligado'));
     assert(!(await t.pc()).some(x => x.caminho === '/bot/decisao')); assert.equal((await vejo()).estado, 'conferir');
   }],
+  'app Conversas: marca pronto ou saiu na comanda, e o cliente recebe um aviso só': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const url = 'https://bot.test/conversas/api/', conversa = `${NUM}:${PARA}`;
+    const cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const anda = async pedido => { const r = await t.mf.dispatchFetch(url + 'comando', { method: 'POST', body: JSON.stringify({ conversa, id: 'andar-ped-' + ++t.seq, tipo: 'andar', pedido }), headers: { cookie, origin: 'https://bot.test' } }); return [r.status, (await r.json()).erro ?? '']; };
+    const vejo = async () => (await (await t.mf.dispatchFetch(url + 'lista?desde=0', { headers: { cookie } })).json()).lista[0];
+    await fechar(t); const p = await t.pega('/bot/pedido'), id = p.corpo.pedidoId, esta = (situacao, tipo = 'entrega') => ({ estado: situacao === 'cancelado' ? situacao : 'confirmado', numero: 7, total: 3200, tipo, situacao });
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7, tipo: 'entrega', situacao: 'aberto' } }]); assert.equal((await vejo()).andamento, undefined); assert.equal((await anda(id))[0], 409);
+    await t.pc([{ id: 'situacao:' + id, status: 200, corpo: esta('preparando') }]); await ate(() => t.disse('Pedido confirmado'), 'confirmado'); await espera(300);
+    let [a] = (await vejo()).andamento; assert.deepEqual([a.id, a.numero, a.tipo, a.falta, a.indo], [id, 7, 'entrega', true, false]);
+    // Mudaram para retirada no balcão: a comanda não aceita, e o app passa a mostrar o certo.
+    assert.equal((await anda(id))[0], 200); let d = await t.pega('/bot/decisao'); assert.deepEqual(d.corpo, { pedidoId: id, acao: 'saiu' });
+    await t.pc([{ id: d.id, status: 409, corpo: { ok: false, erros: ['O pedido mudou para retirada. Confira de novo'], ...esta('preparando', 'retirada') } }]);
+    [a] = (await vejo()).andamento; assert(a.erro.includes('retirada')); assert.deepEqual([a.tipo, a.falta, a.indo], ['retirada', true, false]);
+    // Dois toques, uma tarefa e um aviso. Vale também com uma pessoa atendendo.
+    assert.equal((await t.mandar('assumir', '')).ok, true); const antes = t.saiu.length;
+    assert.deepEqual((await Promise.all([anda(id), anda(id)])).map(r => r[0]), [200, 200]); assert.equal((await vejo()).andamento[0].indo, true);
+    d = await t.pega('/bot/decisao'); assert.equal(d.corpo.acao, 'pronto'); assert(!(await t.pc()).some(x => x.caminho === '/bot/decisao'));
+    await t.pc([{ id: 'aviso:' + id, status: 200, corpo: { em: Date.now(), numero: 7, tipo: 'retirada', situacao: 'pronto' } }, { id: 'andamento:' + id, status: 200, corpo: esta('pronto', 'retirada') }, { id: d.id, status: 200, corpo: esta('pronto', 'retirada') }]);
+    await ate(() => t.disse('Seu pedido nº 7 está pronto!'), 'pronto'); await espera(400); assert.equal(t.saiu.length, antes + 1);
+    let c = await vejo(); assert.equal(c.estado, 'atendente'); assert.deepEqual([c.andamento.length, c.andamento[0].falta, c.andamento[0].erro], [1, false, '']); assert.equal((await anda(id))[0], 409);
+    // Mudou no app da comanda: aparece aqui sozinho. De um pedido desconhecido, nada.
+    await t.pc([{ id: 'andamento:' + id, status: 200, corpo: esta('finalizado', 'retirada') }, { id: 'andamento:x', status: 200, corpo: esta('preparando') }]);
+    c = await vejo(); assert.equal(c.andamento.length, 1); assert.equal(c.andamento[0].situacao, 'finalizado'); const { n } = c;
+    await t.pc([{ id: 'andamento:' + id, status: 200, corpo: esta('finalizado', 'retirada') }]); assert.equal((await vejo()).n, n);
+  }],
+  'app Conversas: pronto com o computador desligado não fica para depois': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const url = 'https://bot.test/conversas/api/', conversa = `${NUM}:${PARA}`;
+    const cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const anda = async pedido => { const r = await t.mf.dispatchFetch(url + 'comando', { method: 'POST', body: JSON.stringify({ conversa, id: 'andar-ped-' + ++t.seq, tipo: 'andar', pedido }), headers: { cookie, origin: 'https://bot.test' } }); return [r.status, (await r.json()).erro ?? '']; };
+    const vejo = async () => (await (await t.mf.dispatchFetch(url + 'lista?desde=0', { headers: { cookie } })).json()).lista[0];
+    await fechar(t); const p = await t.pega('/bot/pedido'), id = p.corpo.pedidoId;
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }, { id: 'situacao:' + id, status: 200, corpo: { estado: 'confirmado', numero: 7, tipo: 'entrega', situacao: 'preparando' } }]);
+    await ate(async () => (await vejo()).andamento, 'na cozinha'); assert.equal((await anda(id))[0], 200);
+    await ate(async () => !(await vejo()).andamento[0].indo, 'desistir', 45_000); assert((await vejo()).andamento[0].erro.includes('não foi avisado'));
+    const r = await anda(id); assert.equal(r[0], 409); assert(r[1].includes('desligado')); assert(!(await t.pc()).some(x => x.caminho === '/bot/decisao'));
+  }],
   'app Conversas: sem senha forte criada, não mostra nada': [{ CONVERSAS_SENHA: 'curta' }, async t => {
     for (const rota of ['lista', 'entrar']) assert.equal((await t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, rota === 'entrar' ? { method: 'POST', body: '{"senha":"curta"}' } : {})).status, 503);
     assert((await (await t.mf.dispatchFetch('https://bot.test/conversas/api/lista')).json()).erro.includes('curta demais'));

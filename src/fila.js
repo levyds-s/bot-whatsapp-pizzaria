@@ -144,6 +144,11 @@ export class Fila extends DurableObject {
         if (p) await this.env.CONVERSA.getByName(p.conversa).avisoDaComanda({ id: r.id, ...r.corpo }).catch(e => console.error('Aviso da comanda não entregue à conversa:', e.message));
         continue;
       }
+      if (r.id.startsWith('andamento:')) {
+        const id = r.id.slice(10), p = await st.get('a:' + id);
+        if (p) await this.env.CONVERSA.getByName(p.conversa).andamentoDaComanda({ id, ...r.corpo }).catch(e => console.error('Andamento não entregue à conversa:', e.message));
+        continue;
+      }
       const situacao = r.id.startsWith('situacao:'), chave = situacao ? 'p:' + r.id.slice(9) : 't:' + r.id;
       const t = await st.get(chave);
       if (!t) continue;
@@ -159,7 +164,7 @@ export class Fila extends DurableObject {
     }
     for (const [k, t] of await st.list({ prefix: 't:' })) {
       if (['cliente', 'consulta'].includes(t.tipo) && agora - t.em > VALIDADE_CONSULTA) { await st.delete(k); continue; }
-      if (t.tipo === 'decisao' && agora - t.em > VALIDADE_DECISAO) { await st.delete(k); continue; } // a situação do pedido diz o que valeu
+      if (['decisao', 'andamento'].includes(t.tipo) && agora - t.em > VALIDADE_DECISAO) { await st.delete(k); continue; } // a situação do pedido diz o que valeu
       if (agora - (this.entregues.get(t.id) ?? 0) < REENTREGA || saem.length >= 20) continue;
       this.entregues.set(t.id, agora);
       saem.push({ id: t.id, metodo: t.metodo, caminho: t.caminho, corpo: t.corpo });

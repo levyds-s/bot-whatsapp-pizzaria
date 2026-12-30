@@ -33,12 +33,13 @@ const temAlgo = c => c.msgs.length > 0 || c.estado !== 'bot';
 const atual = n => { const c = conversas.get(n); return c && temAlgo(c) ? c : antigas.get(n) ?? c; };
 const viva = c => conversas.get(c.nome) === c;
 const espera = c => ['atendente', 'recusado'].includes(c.estado) && c.msgs.at(-1)?.de !== 'atendente';
+const PASSO = { pronto: ['Pronto', 'verde'], saiuEntrega: ['Saiu para entrega', 'verde'], finalizado: ['Finalizado', 'neutro'], cancelado: ['Cancelado na comanda', 'vermelho'] };
 /** [frase curta, cor] */
 function situacao(c) {
   if (!viva(c)) return ['Encerrada', 'neutro'];
   if (c.decisao) return [c.decisao === 'confirmar' ? 'Confirmando na comanda' : 'Recusando na comanda', 'amarelo'];
   if (c.estado === 'conferir') return c.enviando ? ['Indo para a comanda', 'amarelo'] : ['Pedido a conferir', 'amarelo'];
-  if (c.estado === 'cozinha') return ['Na cozinha', 'verde'];
+  if (c.estado === 'cozinha') return PASSO[c.andamento?.at(-1)?.situacao] ?? ['Na cozinha', 'verde'];
   if (c.estado === 'atendente' || c.estado === 'recusado') return espera(c) ? ['Precisa de pessoa', 'vermelho'] : ['Pessoa atendendo', 'verde'];
   return [c.digitando ? 'Bot escrevendo' : 'Bot atendendo', 'verde'];
 }
@@ -263,7 +264,7 @@ function desenharPedido(c) {
   b.disabled = !tem; b.setAttribute('aria-expanded', String(tem && verPedido));
   $('#motivo').hidden = !(c.estado === 'atendente' && c.motivo && c.motivo !== 'Um atendente assumiu a conversa.'); $('#motivo').textContent = c.motivo ?? '';
   $('#pedido').hidden = !tem || !verPedido;
-  desenharDecisao(c);
+  desenharDecisao(c); desenharAndar(c);
   if (!tem) return;
   const k = naComanda(c), avisos = !conferindo(c) ? [] : [c.avisoDecisao, !loja && 'O computador da loja está desligado ou sem internet. Ligue ele para confirmar.',
     loja && !k && 'Para confirmar por aqui, o app da comanda no computador da loja precisa da versão 1.0.21.', ...(k?.avisos ?? []), k && !k.imprime && 'A impressão automática está desligada: confirmar não imprime.'].filter(Boolean);
@@ -288,6 +289,18 @@ function desenharDecisao(c) {
   $('#recusar-pedido').textContent = c.decisao === 'recusar' ? 'Recusando…' : 'Recusar';
   for (const b of $('#decidir').children) b.disabled = !!c.decisao || ocupado || !loja;
   $('#decidir').dataset.versao = k.versao; // a que está na tela
+}
+/** Um botão por pedido na cozinha: retirada fica pronta, entrega sai. É o que avisa o cliente. */
+function desenharAndar(c) {
+  const lista = viva(c) ? (c.andamento ?? []).filter(p => p.falta) : [], retira = p => p.tipo === 'retirada';
+  $('#andar').hidden = !lista.length;
+  $('#andar').replaceChildren(...lista.flatMap(p => {
+    const n = p.numero ? ` nº ${p.numero}` : '', b = el('button', '', p.indo ? 'Avisando…' : `Avisar que o pedido${n} ${retira(p) ? 'está pronto' : 'saiu'}`);
+    const erro = !loja ? 'O computador da loja está desligado ou sem internet. Ligue ele para avisar o cliente.' : p.erro;
+    b.type = 'button'; b.disabled = p.indo || ocupado || !loja;
+    b.onclick = () => perguntar(c.nome, retira(p) ? `O pedido${n} está pronto?` : `O pedido${n} saiu para entrega?`, `${nome(c)} recebe agora no WhatsApp o aviso de que o pedido ${retira(p) ? 'está pronto e já pode vir buscar' : 'já saiu para entrega'}.`, 'Avisar o cliente', () => { caixa.close(); if (aberta === c.nome) comandar('andar', '', novoId(), { pedido: p.id }); }, true);
+    return [erro && el('p', '', erro), b].filter(Boolean);
+  }));
 }
 $('#estado').addEventListener('click', () => { verPedido = !verPedido; const c = atual(aberta), fim = noFim; if (c) desenharPedido(c); if (fim) descer(); });
 
@@ -372,7 +385,7 @@ function desenharResposta(c, agora) {
 }
 
 async function comandar(tipo, texto = '', id = novoId(), mais = {}) {
-  const conversa = aberta, botoes = [$('#assumir'), $('#devolver'), $('#responder button'), $('#confirmar-pedido'), $('#recusar-pedido')];
+  const conversa = aberta, botoes = [$('#assumir'), $('#devolver'), $('#responder button'), $('#confirmar-pedido'), $('#recusar-pedido'), ...document.querySelectorAll('#andar button')];
   if (ocupado || !conversa) return false;
   ocupado = true; botoes.forEach(b => { b.disabled = true; }); falhar('');
   try { await api('comando', { id, conversa, tipo, texto, ...mais }); return true; }
@@ -380,7 +393,7 @@ async function comandar(tipo, texto = '', id = novoId(), mais = {}) {
     if (e.status === 401) pedirSenha('Entre de novo para continuar.');
     else if (conversa === aberta) falhar(e.status ? e.message : 'Sem conexão. Tente de novo.');
     return false;
-  } finally { ocupado = false; botoes.forEach(b => { b.disabled = false; }); const c = atual(aberta); if (c) desenharDecisao(c); if (dentro) buscar(); }
+  } finally { ocupado = false; botoes.forEach(b => { b.disabled = false; }); const c = atual(aberta); if (c) { desenharDecisao(c); desenharAndar(c); } if (dentro) buscar(); }
 }
 
 campo.addEventListener('input', () => { rascunhos.set(aberta, { texto: campo.value }); ajustar(); });
@@ -463,7 +476,8 @@ $('#mais').addEventListener('click', () => carregarAntigas(true));
 // Recusar e apagar pedem confirmação.
 const caixa = $('#confirmar');
 let fazer = null;
-function perguntar(n, titulo, texto, botao, f) {
+function perguntar(n, titulo, texto, botao, f, bom = false) {
+  $('#fazer').classList.toggle('bom', bom);
   $('#pergunta').textContent = titulo; $('#consequencia').textContent = texto; $('#fazer').textContent = botao;
   $('#recusa').hidden = true; caixa.dataset.nome = n; fazer = f; caixa.showModal();
 }

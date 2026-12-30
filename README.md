@@ -31,6 +31,12 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 
 Também confirma ou recusa o pedido (precisa do app da comanda 1.0.21 no computador da loja). A tela mostra o pedido como está na comanda, e o toque vira a tarefa `POST /bot/decisao` com a `versao` vista. Quem decide é a comanda: ela recusa versão velha e não imprime duas vezes. Com o computador desligado, o botão não funciona, e uma confirmação sem resposta vence em 45 segundos, para não imprimir horas depois.
 
+Com o pedido na cozinha, um botão avisa o cliente: "está pronto" na retirada, "saiu" na entrega (precisa da comanda 1.0.24). O toque só muda a situação na comanda, com a tarefa `POST /bot/decisao` e a `acao` `pronto` ou `saiu`; a mensagem ao cliente é o aviso único que ela já pede quando a equipe muda a situação no app dela. A comanda conta cada mudança em `andamento:<pedidoId>`, e o app acompanha. Com o computador desligado, o botão não funciona nem fica para depois.
+
+### No Android
+
+`android/` é um APK que abre `/conversas/` em tela cheia; o app muda junto com o serviço, sem APK novo. Para gerar: `CONVERSAS_CHAVE=<arquivo> CONVERSAS_CHAVE_SENHA=<senha> gradle assembleRelease` dentro de `android/`. A chave de assinatura não fica no repositório: sem a mesma chave, o celular não aceita a versão nova por cima da antiga. `assembleDebug` abre o `wrangler dev` do computador, na porta 8799.
+
 O histórico fica em `src/historico.js`: um objeto com o texto de todas as conversas e um por cliente com as fotos, os PDFs e os áudios, copiados da Meta assim que chegam (ela só guarda por 7 dias). Os arquivos param de ser guardados em 4 GB, para sobrar espaço para o bot no plano grátis (5 GB); o texto continua. A lixeira no alto da conversa apaga tudo daquele cliente. O áudio toca no iPhone e no iPad a partir do sistema 18.4.
 
 ## Segredos (painel do Cloudflare, tipo Secret, nunca no código)
