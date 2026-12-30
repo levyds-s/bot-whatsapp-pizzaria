@@ -120,6 +120,12 @@ globalThis.Bot = (() => {
     // Se o cliente deu um endereço que não é o do cadastro, a IA decide.
     return busca && (!p.endereco || norm(cfg.cadastro).includes(norm(p.endereco)));
   }
+  // "Mudei de ideia, entrega na rua 9": a IA manda o endereço e às vezes esquece de trocar o tipo.
+  function mudouParaEntrega(c, cfg, novo) {
+    if (c.pedido.tipo !== 'retirada' || novo?.tipo === 'retirada') return false;
+    const fim = c.msgs.findLastIndex(m => m.de !== 'cliente'), novas = c.msgs.slice(fim + 1).flatMap(m => String(m.texto ?? '').split(/[,.;!\n]+|(?<=\?)/)).filter(f => !f.includes('?')).map(norm);
+    return (!!novo?.endereco && !norm(cfg.cadastro).includes(norm(novo.endereco))) || (!vemBuscar(c, cfg) && novas.some(n => LEVAR.test(n) && !/\b(?:nao|nem|sem)\b/.test(n)));
+  }
   // Na retirada, sai a frase que pede o endereço ou fala da entrega, e entra a que pede o que falta.
   function semEndereco(texto, v) {
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !/\b(?:endereco|bairro|rua|mais a entrega|taxa de entrega|pra entrega|para entrega|numero da casa)\b/.test(norm(f)) || /\b(?:nosso|nossa|fica|ficamos)\b/.test(norm(f))).join(' ')).join('\n')).join('').replace(/\n{3,}/g, '\n\n').trim();
@@ -450,7 +456,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   async function conversar(c, cfg, perguntar) {
     const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + (m.tipo === 'pix' ? '(código Pix enviado pelo sistema)' : m.texto) }))];
     const ult = turnos.at(-1);
-    turnos[turnos.length - 1] = { ...ult, content: ult.content + `\n\n[SISTEMA] Pedido até agora: ${JSON.stringify(c.pedido)}. Comanda já mostrada ao cliente: ${c.mostrada && c.mostrada === marca(c.pedido) ? 'sim' : 'não'}.${vemBuscar(c, cfg) ? ' O cliente vem buscar: "tipo" é "retirada". Não peça endereço nem fale em entrega. Se faltar o nome, pergunte.' : ''}` };
+    turnos[turnos.length - 1] = { ...ult, content: ult.content + `\n\n[SISTEMA] Pedido até agora: ${JSON.stringify(c.pedido)}. Comanda já mostrada ao cliente: ${c.mostrada && c.mostrada === marca(c.pedido) ? 'sim' : 'não'}.${vemBuscar(c, cfg) ? ' O cliente vem buscar: "tipo" é "retirada". Não peça endereço nem fale em entrega. Se faltar o nome, pergunte. Se ele disser a que horas vem, ponha em "obs" do pedido.' : ''}` };
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
     const alergia = ALERGIA.test(norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')));
     const novas = norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
@@ -470,6 +476,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       // Campo vazio que a IA deixou de fora conta igual ao vazio escrito.
       p.itens = p.itens.map(i => i && typeof i === 'object' ? { nome: '', categoria: '', tamanho: '', segundoSabor: '', borda: '', obs: '', ...i } : i);
       mistoPeloNome(c, p); mistoSemRepetir(p); adicionalRepetido(p);
+      if (mudouParaEntrega(c, cfg, r?.pedido)) p = { ...p, tipo: 'entrega', bairro: p.bairro || (p.endereco ? CASA : '') };
       if (vemBuscar(c, cfg, p)) p = { ...p, tipo: 'retirada', endereco: '', referencia: '', bairro: '' };
       semLado = ladoEmDuvida(c, p, cfg); if (semLado) p.bairro = '';
       if (soSim && marca(semObs(p)) === marca(semObs(c.pedido))) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
@@ -559,6 +566,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     let texto = semFrasesErradas(r.resposta, p).replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:?]+/g, '$1');
     if (p.tipo === 'retirada' && !perguntou(c)) texto = semEndereco(texto, v);
     if (v.mostravel) {
+      // A pergunta do pagamento vai depois da comanda: a da IA, antes dela, repetiria.
+      if (!texto.includes('[[COMANDA]]') && !jaVista && !v.completo && !p.pagamento) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !/\b(?:pagar|pagamento|pix|cartao|dinheiro)\b/.test(norm(f))).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (!texto.includes('[[COMANDA]]') && !jaVista) texto += '\n\n[[COMANDA]]\n\n' + (v.completo ? 'Tudo certo?' : 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?');
       if (texto.includes('[[COMANDA]]')) c.mostrada = marca(p);
     }
