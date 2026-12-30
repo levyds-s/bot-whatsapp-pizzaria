@@ -49,4 +49,4 @@ export class Ia extends DurableObject {
 }
 
 /** Função "perguntar" do bot.js, respondida pelo computador da loja. */
-export const criarPerguntarLocal = (env, cfg) => async turnos => lerResposta(await env.IA.getByName('loja').perguntar(montarPergunta(cfg, turnos)));
+export const criarPerguntarLocal = (env, cfg) => async turnos => lerResposta(await env.IA.getByName('loja').perguntar(montarPergunta(cfg, turnos, { curto: true })));

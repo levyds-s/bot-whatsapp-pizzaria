@@ -13,8 +13,9 @@ const REFORCO = `CONFIRA ANTES DE RESPONDER
 - Pão recheado sem catupiry: só o misto não leva catupiry. Não ofereça outro sabor.
 - Você só pode dizer que vai chamar alguém se preencher "atendente".`;
 
+// Resposta curta: menos texto para o modelo escrever, sem deixar campo de fora.
 const CURTO = `
-- Escreva o JSON em uma linha só, sem espaços sobrando. Deixe fora os campos vazios de "pedido" e dos itens (cliente, referencia, trocoPara, obs, segundoSabor, borda), mas preencha sempre que o cliente disser algo deles.
+- Escreva o JSON em uma linha só, sem espaços sobrando. Repita sempre no pedido o que já foi dito, como troco e observações. Nome só na retirada: na entrega, nunca peça.
 - "resumo": 1 ou 2 frases curtas.`;
 
 /** Lê o JSON do modelo e troca o campo "cardapio" pela marca que o bot.js entende. */
@@ -29,5 +30,5 @@ export function montarPergunta(cfg, turnos, { curto = false } = {}) {
   const fixas = Bot.regras({ ...cfg, dia: '', hora: '', cadastro: '', falta: '' });
   const jaTem = new Set(fixas.split('\n'));
   const agora = Bot.regras(cfg).split('\n').filter(l => !jaTem.has(l)).join('\n');
-  return { fixas: `${fixas}\n\n${REFORCO}${curto ? CURTO : ''}`, agora, mensagens: turnos.slice(1), formato: formatoEstrito({ curto }) }; // o primeiro turno são as regras
+  return { fixas: `${fixas}\n\n${REFORCO}${curto ? CURTO : ''}`, agora, mensagens: turnos.slice(1), formato: formatoEstrito() }; // o primeiro turno são as regras
 }

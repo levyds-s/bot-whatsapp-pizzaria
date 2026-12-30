@@ -44,7 +44,7 @@ Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a c
 
 ## IA local (sem custo)
 
-`local/ponte.mjs` roda no computador com a placa de vídeo, ao lado do llama.cpp, e liga para `/ia` do bot (`src/ia-local.js`). Nenhuma porta é aberta no computador. Se ele estiver desligado, o bot tenta por uns segundos e chama uma pessoa. `local/pagina.mjs` abre em `http://127.0.0.1:8082` a página de ensaio respondida por essa IA, sem WhatsApp. `local/roteiro.mjs` faz os pedidos de teste direto no modelo. Os exemplos das conversas ficam só no computador, fora deste repositório.
+`local/ponte.mjs` roda no computador com a placa de vídeo, ao lado do llama.cpp, e liga para `/ia` do bot (`src/ia-local.js`). Nenhuma porta é aberta no computador. No sirius, o servidor usa `-c 24576 -np 2 --no-kv-unified -ngl 99 --jinja --cache-ram 0 --spec-type ngram-mod --spec-ngram-mod-n-match 8 --spec-ngram-mod-n-min 4 --spec-ngram-mod-n-max 32`, e a ponte abre com `--paralelo 2`. Se ele estiver desligado, o bot tenta por uns segundos e chama uma pessoa. `local/pagina.mjs` abre em `http://127.0.0.1:8082` a página de ensaio respondida por essa IA, sem WhatsApp. `local/roteiro.mjs` faz os pedidos de teste direto no modelo. Os exemplos das conversas ficam só no computador, fora deste repositório.
 
 ## Testes
 
