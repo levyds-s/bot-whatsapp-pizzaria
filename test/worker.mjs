@@ -87,6 +87,12 @@ const testes = {
     const p = await t.pega('/bot/pedido');
     assert(p.corpo.resumo.includes('transcritos por programa: quero uma calabresa'));
   },
+  'retirada sem forma de pagamento chega à comanda com o aviso de pagar na hora': async t => {
+    t.respostas.push(R({ pedido: pedido({ tipo: 'retirada', cliente: 'Ana', endereco: '', bairro: '', pagamento: null }) }));
+    await t.meta('calabresa G, vou pegar, Ana'); await ate(() => t.disse('Pagamento na retirada'), 'comanda'); await t.meta('sim');
+    const { corpo } = await t.pega('/bot/pedido');
+    assert.equal(corpo.total, 3100); assert.equal(corpo.pedido.pagamento, 'dinheiro'); assert(corpo.pedido.obs.startsWith('PAGA NA RETIRADA')); assert(corpo.resumo.includes('confirmou'));
+  },
   'áudio que falha pede para escrever': async t => {
     t.audioFalha = true; t.respostas.push(R({ resposta: 'Pode escrever?', pedido: pedido({ itens: [] }) }));
     await t.meta(audio); await ate(() => t.disse('Pode escrever?'), 'pedido');
