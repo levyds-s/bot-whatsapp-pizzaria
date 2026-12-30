@@ -90,6 +90,11 @@ export async function painel(req, env, url) {
   // Só a própria página pode mandar, mesmo que outro site use a sessão deste celular.
   if (req.method === 'POST' && req.headers.get('origin') !== url.origin) return json({ erro: 'Pedido de outra página.' }, 403);
   const p = url.searchParams, historico = env.HISTORICO.getByName('loja');
+  // Ligação que só diz "novo": o app busca na hora. Não leva dados.
+  if (rota === 'GET avisos') {
+    if (req.headers.get('upgrade') !== 'websocket') return json({ erro: 'Não existe.' }, 426);
+    return req.headers.get('origin') === url.origin ? env.FILA.getByName('loja').fetch(req) : json({ erro: 'Pedido de outra página.' }, 403);
+  }
   if (rota === 'GET arquivo') return arquivo(req, env, url);
   if (rota === 'POST comando') return comando(req, env);
   if (rota === 'POST apagar') return apagar(req, env);

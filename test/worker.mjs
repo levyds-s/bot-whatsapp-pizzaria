@@ -422,6 +422,17 @@ const testes = {
     assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '2.2.2.2' })).status, 429);
     assert.equal((await api('entrar', { corpo: { senha: 'senha-de-teste-1' }, ip: '3.3.3.3' })).status, 200);
   }],
+  'app Conversas: fica sabendo na hora, só com a senha e sem dados': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const cookie = (await t.mf.dispatchFetch('https://bot.test/conversas/api/entrar', { method: 'POST', body: JSON.stringify({ senha: 'senha-de-teste-1' }) })).headers.get('set-cookie').split(';')[0];
+    const ligar = h => t.mf.dispatchFetch('https://bot.test/conversas/api/avisos', { headers: { upgrade: 'websocket', origin: 'https://bot.test', cookie, ...h } });
+    assert.equal((await ligar({ cookie: '' })).status, 401); assert.equal((await ligar({ origin: 'https://outro.test' })).status, 403);
+    assert.equal((await t.mf.dispatchFetch('https://bot.test/conversas/api/avisos', { headers: { cookie } })).status, 426);
+    const escutar = r => { const ws = r.webSocket, l = []; ws.accept(); ws.addEventListener('message', e => l.push(e.data)); return l; };
+    const app = escutar(await ligar({})), pc = escutar(await t.mf.dispatchFetch('https://bot.test/comanda/avisos', { headers: { upgrade: 'websocket', authorization: 'Bearer c' } }));
+    await t.meta('oi'); await ate(() => app.length && pc.length, 'avisados');
+    await fechar(t); await t.pega('/bot/pedido'); await espera(200);
+    assert.deepEqual([...new Set([...app, ...pc])], ['novo']); assert(pc.length > app.length); // tarefa da comanda não acorda o app
+  }],
   'app Conversas: assumir, responder uma vez só e devolver ao bot': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
     t.respostas.push(R({ resposta: 'Oi!', pedido: pedido({ itens: [] }) }));
     await t.meta('quero pedir'); await ate(() => t.disse('Oi!'), 'bot');

@@ -12,6 +12,8 @@ const TENTATIVAS = 10, ESPERA_SENHA = 15 * 60_000; // senha do app Conversas
 const LEMBRAR_CONVERSA = 24 * 3600_000; // de quem é cada pedido, para avisar que ficou pronto ou saiu
 const CARDAPIO_A_CADA = 10 * 60_000, CARDAPIO_DE_NOVO = 60_000; // depois de receber; se não veio
 
+const APP = 'conversas'; // etiqueta das ligações do app Conversas
+
 export class Fila extends DurableObject {
   entregues = new Map(); // id -> quando foi entregue; se perder, entrega de novo, sem duplicar
   consultas = new Map(); // pedidoId -> última consulta de situação
@@ -19,19 +21,19 @@ export class Fila extends DurableObject {
   visto = 0;             // última busca do computador da loja
   pedirCardapio = 0;     // quando pedir o cardápio de novo ao computador da loja
 
-  /** O computador da loja liga aqui. Parado, o objeto hiberna e a ligação continua aberta. */
-  async fetch() {
+  /** O computador da loja e o app Conversas ligam aqui. Parado, o objeto hiberna e a ligação continua aberta. */
+  async fetch(req) {
     const { 0: fora, 1: dentro } = new WebSocketPair();
-    this.ctx.acceptWebSocket(dentro);
+    this.ctx.acceptWebSocket(dentro, new URL(req.url).pathname.startsWith('/conversas/') ? [APP] : []);
     return new Response(null, { status: 101, webSocket: fora });
   }
-  webSocketMessage() {} // o computador só escuta
+  webSocketMessage() {} // só escutam
   webSocketClose() {}
   webSocketError() {}
 
-  /** Há novidade: o computador busca agora. Se o aviso se perder, vale a busca de 5 segundos. */
-  #avisar() {
-    for (const ws of this.ctx.getWebSockets()) try { ws.send('novo'); } catch {}
+  /** Há novidade: o computador busca agora. Se o aviso se perder, vale a busca de 5 segundos. Uma tarefa não interessa ao app Conversas. */
+  #avisar(app = false) {
+    for (const ws of this.ctx.getWebSockets()) if (app || !this.ctx.getTags(ws).includes(APP)) try { ws.send('novo'); } catch {}
   }
 
   /** tarefa: { id, tipo, conversa, metodo, caminho, corpo }. O mesmo id substitui a anterior. */
@@ -65,7 +67,7 @@ export class Fila extends DurableObject {
     await this.#seq();
     const seq = ++this.seq;
     await st.put({ ['c:' + v.nome]: { ...v, seq }, seq });
-    this.#avisar();
+    this.#avisar(true);
   }
 
   async #conversasDesde(desde) {
