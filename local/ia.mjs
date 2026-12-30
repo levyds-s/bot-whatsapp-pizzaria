@@ -2,12 +2,12 @@
 import { montarPergunta, lerResposta } from '../src/instrucoes.js';
 
 /** Manda uma pergunta de montarPergunta ao modelo e devolve o texto (um JSON). */
-export async function chamarModelo({ fixas, agora, mensagens, formato }, { url, modelo = '', exemplos = '', signal, temperatura = 0.2 }) {
+export async function chamarModelo({ fixas, agora, mensagens, formato }, { url, modelo = '', exemplos = '', signal, temperatura = 0.2, maximo = 1500 }) {
   const ensino = exemplos && `\n\nEXEMPLOS DE ATENDIMENTOS CERTOS (só alguns campos; na sua resposta vai o JSON inteiro)\n${exemplos}`;
   const r = await fetch(`${url}/v1/chat/completions`, {
     method: 'POST', signal, headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      model: modelo, temperature: temperatura, max_tokens: 1500, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
+      model: modelo, temperature: temperatura, max_tokens: maximo, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
       messages: [{ role: 'system', content: `${fixas}${ensino}\n\nNESTA CONVERSA, AGORA\n${agora}` }, ...mensagens],
       response_format: { type: 'json_schema', json_schema: { name: 'resposta', strict: true, schema: formato } },
     }),

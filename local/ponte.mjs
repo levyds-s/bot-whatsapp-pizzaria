@@ -14,7 +14,26 @@ if (!fs.existsSync(arquivo)) fs.writeFileSync(arquivo, crypto.randomBytes(32).to
 const chave = fs.readFileSync(arquivo, 'utf8').trim();
 const hora = () => new Date().toLocaleTimeString('pt-BR');
 
-const fila = criarFila(Number(arg('paralelo', 1))); // quantas perguntas por vez na placa de vídeo
+const vagas = Number(arg('paralelo', 1)), fila = criarFila(vagas); // quantas perguntas por vez na placa de vídeo
+
+// Aquecer: a primeira pergunta de cada vaga lê as regras inteiras (uns 12 s). Fazemos isso ao ligar, com as últimas regras recebidas.
+// O arquivo só tem as regras da casa: nada de conversa nem de cliente.
+const REGRAS = 'ultimas-regras.json';
+let regras = fs.existsSync(REGRAS) ? fs.readFileSync(REGRAS, 'utf8') : '';
+function lembrar({ fixas, formato }) {
+  const novas = JSON.stringify({ fixas, formato });
+  if (novas !== regras) fs.writeFileSync(REGRAS, regras = novas);
+}
+async function aquecer() {
+  if (!regras) return;
+  for (let i = 0; i < 90; i++) { // o servidor da IA pode ainda estar abrindo
+    if (await fetch(url + '/health').then(r => r.ok, () => false)) break;
+    await new Promise(ok => setTimeout(ok, 2000));
+  }
+  const p = { ...JSON.parse(regras), agora: '', mensagens: [{ role: 'user', content: 'oi' }] };
+  await Promise.all(Array.from({ length: vagas }, () => fila(() => chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, maximo: 1, signal: AbortSignal.timeout(80_000) }))));
+  console.log(hora(), 'IA aquecida.');
+}
 const DESISTE = 90_000; // o mesmo tempo que o bot espera (src/ia-local.js)
 let espera = 1000;
 function ligar() {
@@ -28,6 +47,7 @@ function ligar() {
     vivo = true;
     if (data === 'pong') return;
     const p = JSON.parse(data), chegou = Date.now();
+    lembrar(p);
     fila(async () => {
       if (ws.readyState !== 1 || Date.now() - chegou > DESISTE) return; // o bot já desistiu desta
       const t0 = Date.now();
@@ -46,4 +66,5 @@ function ligar() {
     setTimeout(ligar, espera); espera = Math.min(espera * 2, 60_000);
   };
 }
+aquecer().catch(e => console.log(hora(), 'Não aqueceu a IA:', e.message));
 ligar();
