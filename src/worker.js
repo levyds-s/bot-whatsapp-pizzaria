@@ -59,6 +59,11 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === '/comanda/tarefas') return req.method === 'POST' ? comanda(req, env) : new Response('', { status: 405 });
+    // O computador da loja liga aqui para saber na hora que há algo para buscar.
+    if (url.pathname === '/comanda/avisos') {
+      if (!(await chaveOk(req, env))) return chaveErrada();
+      return req.headers.get('upgrade') === 'websocket' ? env.FILA.getByName('loja').fetch(req) : new Response('', { status: 426 });
+    }
     if (url.pathname === '/comanda/midia') return req.method === 'GET' ? midia(req, env, url) : new Response('', { status: 405 });
     // O computador da loja liga aqui para responder com a IA local.
     if (url.pathname === '/ia') {

@@ -236,6 +236,19 @@ const testes = {
     await t.meta('quero pedir'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000);
     assert.equal((await t.conversa()).motivo, 'A IA local está desligada.'); assert.equal(t.claude.length, 0);
   }],
+  'avisa o computador da loja na hora, só com a chave e sem dados': async t => {
+    const ligar = chave => t.mf.dispatchFetch('https://bot.test/comanda/avisos', { headers: { upgrade: 'websocket', authorization: 'Bearer ' + chave } });
+    assert.equal((await ligar('x')).status, 401);
+    assert.equal((await t.mf.dispatchFetch('https://bot.test/comanda/avisos', { headers: { authorization: 'Bearer c' } })).status, 426);
+    const ws = (await ligar('c')).webSocket, avisos = []; ws.accept(); ws.addEventListener('message', e => avisos.push(e.data));
+    await fechar(t);
+    const p = await ate(async () => { const n = avisos.length; await espera(30); return n && (await t.pc()).find(x => x.caminho === '/bot/pedido'); }, 'pedido avisado');
+    assert.deepEqual([...new Set(avisos)], ['novo']);
+    // A comanda conta a situação sem o bot perguntar.
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir' } }, { id: 'situacao:' + p.corpo.pedidoId, status: 200, corpo: { estado: 'confirmado' } }]);
+    await ate(() => t.disse('Pedido confirmado'), 'confirmado');
+    ws.close(); await espera(100); await t.meta('oi'); await ate(async () => (await t.app()).conversas.lista.length, 'segue sem a ligação');
+  },
   'sem IA nenhuma, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
 };
