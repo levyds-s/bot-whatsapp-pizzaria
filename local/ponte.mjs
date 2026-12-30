@@ -45,28 +45,33 @@ async function aquecer() {
   registrar('IA aquecida.');
 }
 const DESISTE = 90_000; // o mesmo tempo que o bot espera (src/ia-local.js)
+const ativas = new Map(); // perguntas em andamento, para cancelar quando o cliente escreve de novo
 let espera = 1000;
 function ligar() {
   const ws = new WebSocket(bot.replace(/^http/, 'ws') + '/ia', { headers: { authorization: 'Bearer ' + chave } });
   let pulso, vivo = true;
   ws.onopen = () => {
     espera = 1000; registrar('Ligado ao bot do WhatsApp.');
+    ws.send(JSON.stringify({ aceita: 'cancelar' }));
     pulso = setInterval(() => { if (!vivo) return ws.close(); vivo = false; ws.send('ping'); }, 30_000);
   };
   ws.onmessage = ({ data }) => {
     vivo = true;
     if (data === 'pong') return;
     const p = JSON.parse(data), chegou = Date.now();
+    if (p.cancela) return ativas.get(p.cancela)?.abort();
+    const corta = new AbortController(); ativas.set(p.id, corta);
     lembrar(p);
     fila(async vaga => {
-      if (ws.readyState !== 1 || Date.now() - chegou > DESISTE) return; // o bot já desistiu desta
+      if (corta.signal.aborted || ws.readyState !== 1 || Date.now() - chegou > DESISTE) return; // o bot já desistiu desta
       const t0 = Date.now();
       let r;
-      try { r = { texto: await chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, vaga, signal: AbortSignal.timeout(80_000) }) }; }
+      try { r = { texto: await chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, vaga, signal: AbortSignal.any([corta.signal, AbortSignal.timeout(80_000)]) }) }; }
       catch (e) { r = { erro: e.message }; }
+      if (corta.signal.aborted) return registrar('Cancelada: o cliente escreveu de novo.');
       registrar(r.erro ? 'Falhou: ' + r.erro : `Respondeu em ${((Date.now() - t0) / 1000).toFixed(1)} s`); // nada da conversa aparece aqui
       if (ws.readyState === 1) ws.send(JSON.stringify({ id: p.id, ms: Date.now() - chegou, ...r }));
-    });
+    }).finally(() => ativas.delete(p.id));
   };
   ws.onerror = () => {};
   ws.onclose = e => {

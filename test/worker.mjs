@@ -245,6 +245,21 @@ const testes = {
     assert(corpo.resumo.includes('1x Pizza Calabresa (G)')); assert(corpo.resumo.includes('Está com pressa.'));
     ws.close();
   }],
+  'IA local: mensagem nova cancela a pergunta antiga, e uma ponte antiga não recebe o cancelamento': [{ IA_KEY: 'i' }, async t => {
+    for (const nova of [false, true]) {
+      const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket, veio = []; ws.accept();
+      ws.addEventListener('message', ({ data }) => veio.push(JSON.parse(data)));
+      if (nova) ws.send(JSON.stringify({ aceita: 'cancelar' }));
+      t.saiu.length = 0; await t.meta('#nova'); await t.meta('uma calabresa G');
+      const velha = await ate(() => veio.find(p => p.mensagens), 'primeira pergunta');
+      await t.meta('com muito queijo'); // a primeira nunca é respondida
+      const outra = await ate(() => veio.find(p => p.mensagens && p.id !== velha.id), 'segunda pergunta', 3000);
+      assert.deepEqual(veio.filter(p => p.cancela).map(p => p.cancela), nova ? [velha.id] : []);
+      assert(JSON.stringify(outra.mensagens).includes('queijo'));
+      ws.send(JSON.stringify({ id: outra.id, texto: JSON.stringify(R()) })); await ate(() => t.disse('Total: R$ 32,00'), 'comanda');
+      ws.close(); await espera(100);
+    }
+  }],
   '"digitando..." não segura a IA e nunca sai depois da resposta': async t => {
     t.lida = 1500; t.respostas.push(R({ resposta: 'Anotei!' })); const t0 = Date.now(); await t.meta('uma calabresa G');
     await ate(() => t.claude.length === 1, 'pergunta à IA'); assert(Date.now() - t0 < 1400); assert.equal(t.saiu.length, 0);

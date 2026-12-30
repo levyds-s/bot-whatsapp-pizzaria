@@ -278,7 +278,7 @@ export class Conversa extends DurableObject {
     const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c), antes = copia.msgs.length;
     this.abortar = new AbortController();
     try {
-      await Bot.responder(copia, cfg, local ? criarPerguntarLocal(this.env, cfg) : criarPerguntar(this.env, cfg, this.abortar.signal));
+      await Bot.responder(copia, cfg, local ? criarPerguntarLocal(this.env, cfg, this.abortar.signal) : criarPerguntar(this.env, cfg, this.abortar.signal));
     } catch (e) {
       if (velha()) return;
       console.error('O bot não conseguiu responder:', e.status ?? '', e.name, local ? e.message : e.error?.error?.type ?? '');
