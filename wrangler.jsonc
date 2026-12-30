@@ -24,12 +24,14 @@
     "bindings": [
       { "name": "CONVERSA", "class_name": "Conversa" },
       { "name": "FILA", "class_name": "Fila" },
-      { "name": "IA", "class_name": "Ia" }
+      { "name": "IA", "class_name": "Ia" },
+      { "name": "HISTORICO", "class_name": "Historico" }
     ]
   },
   "exports": {
     "Conversa": { "type": "durable-object", "storage": "sqlite" },
     "Fila": { "type": "durable-object", "storage": "sqlite" },
-    "Ia": { "type": "durable-object", "storage": "sqlite" }
+    "Ia": { "type": "durable-object", "storage": "sqlite" },
+    "Historico": { "type": "durable-object", "storage": "sqlite" }
   }
 }

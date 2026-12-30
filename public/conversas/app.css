@@ -1,11 +1,14 @@
 /* Um terminal escuro, com as cores da pizza nos avisos: queijo, tomate e manjericão. */
 @font-face { font-family: Recursive; src: url(recursive-mono.woff2); font-weight: 400 800; font-display: swap; }
-:root { --fundo: #0b0b0d; --bloco: #1a1b1e; --linha: #303237; --texto: #ededf0; --fraco: #a3a6ae; --queijo: #ffc857; --tomate: #ff806e; --manjericao: #8fd694; --ponta: 11px; color-scheme: dark; }
+:root { --fundo: #0b0b0d; --bloco: #1a1b1e; --linha: #303237; --texto: #ededf0; --fraco: #a3a6ae; --queijo: #ffc857; --tomate: #ff806e; --manjericao: #8fd694; --ponta: 11px; --topo: 8px; color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; background: var(--fundo); }
 /* --alto: o que sobra da tela com o teclado do celular aberto (app.js) */
 body { position: fixed; inset: 0 0 auto; height: var(--alto, 100%); }
+@supports (height: 100dvh) { body { height: var(--alto, 100dvh); } }
+/* Aberto pela Tela de Início, o iPad mede 100% sem a barra de cima e sobra uma faixa embaixo. */
+@media (display-mode: standalone) { body { height: var(--alto, 100vh); } }
 body { font: 15px/1.55 Recursive, ui-monospace, monospace; color: var(--texto); -webkit-text-size-adjust: 100%; overflow: hidden; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
@@ -43,7 +46,7 @@ h1, h2 { font-size: 26px; line-height: 1.2; font-weight: 800; letter-spacing: -.
 #painel-lista { border-right: 1px solid var(--linha); }
 #painel-conversa { height: 100%; min-width: 0; overflow: hidden; }
 #escolha { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; color: var(--fraco); }
-header { flex: none; display: flex; align-items: center; gap: 4px; min-height: 60px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; }
+header { flex: none; display: flex; align-items: center; gap: 4px; min-height: 60px; padding: calc(var(--topo) + env(safe-area-inset-top)) 16px 8px; }
 header > :first-child { flex: 1; }
 #sair { height: 44px; padding: 0 0 0 12px; border: 0; background: none; color: var(--fraco); }
 #painel-lista .campo { flex: none; margin: 14px 12px 8px; }
@@ -55,12 +58,19 @@ header > :first-child { flex: 1; }
 #voltar { display: none; flex: none; width: 44px; height: 44px; border: 0; background: none; color: var(--queijo); align-items: center; justify-content: center; }
 .aviso { flex: none; margin: 4px 12px; padding: 8px 14px; border-radius: 10px; background: var(--linha); color: var(--queijo); font-size: 13px; }
 
-#lista { flex: 0 1 auto; list-style: none; padding: 0 6px calc(12px + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+#rolagem { flex: 1; min-height: 0; padding: 0 6px calc(12px + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+#lista { list-style: none; padding: 0; }
+#mais, .anteriores { display: block; min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--bloco); color: var(--queijo); font-size: 14px; font-weight: 700; }
+#mais { width: calc(100% - 12px); margin: 8px 6px; }
+.anteriores { margin: 0 0 16px 10px; }
+#mais:disabled, .anteriores:disabled { opacity: .5; }
+#cheio { padding: 8px 10px; color: var(--queijo); font-size: 13px; }
 #lista button { display: grid; grid-template-columns: 14px 1fr auto; column-gap: 10px; width: 100%; padding: 11px 10px; border: 0; border-radius: 10px; background: none; text-align: left; }
 #lista button[aria-current=true] { background: var(--bloco); }
 #lista button:active { background: var(--linha); }
 #lista button:focus-visible { outline-offset: -2px; }
 .sinal, .sinal.verde { background: none; font-weight: 800; color: var(--manjericao); }
+.sinal.neutro { background: none; color: var(--fraco); }
 .sinal.amarelo { background: none; color: var(--queijo); }
 .sinal.vermelho { background: none; color: var(--tomate); }
 .nome { min-width: 0; font-size: 16px; }
@@ -95,19 +105,42 @@ header > :first-child { flex: 1; }
 .codigo .fala { max-height: 3.1em; overflow: hidden; color: var(--fraco); font-size: 13px; word-break: break-all; }
 .fotos { display: flex; flex-wrap: wrap; gap: 6px; }
 .fotos img { width: 64px; height: 88px; object-fit: cover; border-radius: 6px; }
+.audio { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 10px; max-width: 360px; margin: 2px 0 6px; }
+.audio button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 10px; background: var(--manjericao); color: var(--fundo); }
+.audio button:disabled { opacity: .5; }
+.audio input { width: 100%; min-width: 0; height: 44px; accent-color: var(--manjericao); }
+.audio span { min-width: 5ch; font-size: 13px; color: var(--fraco); }
+.audio p { grid-column: 1 / -1; font-size: 13px; color: var(--tomate); }
+.achada { box-shadow: 0 0 0 2px var(--queijo); border-radius: 10px; }
 .foto { display: block; max-width: min(100%, 280px); max-height: 360px; margin-top: 6px; border-radius: 6px; }
 .abrir { margin-top: 8px; min-height: 44px; padding: 0 16px; background: var(--linha); border: 0; border-radius: 8px; font-weight: 700; }
 
 #rodape { flex: none; padding-bottom: env(safe-area-inset-bottom); background: var(--bloco); }
 .teclado #rodape { padding-bottom: 0; }
 #devolver { flex: none; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--bloco); color: var(--queijo); font-size: 14px; font-weight: 700; }
+#apagar { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--fraco); }
+#confirmar { width: min(420px, calc(100% - 32px)); margin: auto; padding: 20px; border: 1px solid var(--linha); border-radius: 10px; background: var(--bloco); color: var(--texto); }
+#confirmar::backdrop { background: #000a; }
+#confirmar h2 { font-size: 20px; overflow-wrap: anywhere; }
+#confirmar p { margin-top: 10px; color: var(--fraco); font-size: 14px; }
+#confirmar #recusa { color: var(--tomate); }
+#confirmar div { display: flex; gap: 10px; margin-top: 18px; }
+#confirmar button { flex: 1; height: 48px; border: 0; border-radius: 10px; background: var(--linha); font-weight: 700; }
+#confirmar #apagar-mesmo { background: var(--tomate); color: var(--fundo); }
+#confirmar button:disabled { opacity: .5; }
 #assumir { display: block; width: calc(100% - 24px); height: 48px; margin: 10px 12px; border: 0; border-radius: 10px; background: var(--linha); font-weight: 800; }
 #assumir:disabled, #devolver:disabled, #responder button:disabled { opacity: .5; }
 #responder { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; }
-#responder .campo { flex: 1; min-width: 0; height: auto; min-height: 48px; align-items: flex-start; background: var(--fundo); }
-#responder textarea { height: 48px; max-height: 144px; padding: 11px 0; line-height: 26px; border: 0; outline: 0; background: none; font: inherit; font-size: 16px; line-height: 26px; color: inherit; resize: none; }
-#responder .campo::before { line-height: 48px; }
+#responder .campo { flex: 1; min-width: 0; height: auto; min-height: 48px; padding-block: 11px; align-items: flex-start; background: var(--fundo); }
+/* Uma cópia invisível do texto dá a altura, sem medir por código (o Safari media errado e cortava a linha). */
+#cresce { flex: 1; min-width: 0; display: grid; }
+#cresce::after { content: attr(data-texto) ' '; visibility: hidden; min-height: 26px; max-height: 130px; overflow: hidden; white-space: pre-wrap; }
+#cresce::after, #responder textarea { grid-area: 1 / 1; min-width: 0; width: 100%; padding: 0; border: 0; font: 16px/26px Recursive, ui-monospace, monospace; overflow-wrap: anywhere; }
+#responder textarea { display: block; height: 100%; min-height: 26px; outline: 0; background: none; color: inherit; resize: none; }
+#responder textarea::placeholder { color: var(--fraco); opacity: 1; white-space: nowrap; }
+#responder .campo::before { line-height: 26px; }
 #responder button { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 10px; background: var(--queijo); color: var(--fundo); }
+#encerrada { padding: 12px 16px; color: var(--fraco); font-size: 14px; }
 #falha { padding: 10px 16px 0; color: var(--tomate); font-size: 14px; }
 #pedido { max-height: calc(var(--alto, 100vh) * .4); overflow-y: auto; padding: 14px 16px; }
 #pedido p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -131,6 +164,8 @@ header > :first-child { flex: 1; }
   .lendo #painel-lista { display: none; }
   .lendo #painel-conversa { display: block; }
   #voltar { display: flex; }
-  #conversa header { padding: calc(8px + env(safe-area-inset-top)) 12px 8px 4px; }
+  #conversa header { padding: calc(var(--topo) + env(safe-area-inset-top)) 4px 8px; }
   #titulo { font-size: 17px; }
 }
+/* No aplicativo, o iPad esfuma o que encosta na barra do relógio: o título desce um pouco. */
+@media (display-mode: standalone) { :root { --topo: 18px; } }

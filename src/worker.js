@@ -5,6 +5,7 @@ import { lerCasa } from './casa.js';
 import { painel } from './painel.js';
 export { Conversa } from './conversa.js';
 export { Fila } from './fila.js';
+export { Historico } from './historico.js';
 export { Ia } from './ia-local.js';
 
 const lista = t => String(t ?? '').split(',').map(x => x.trim()).filter(Boolean);
