@@ -23,9 +23,12 @@ const CURTO = `
 const MUDANCAS = `RESPONDA SÓ COM UM JSON, em uma linha só e sem espaços sobrando. A última mensagem traz o "Pedido até agora", que já está guardado: em "pedido", escreva só o que falta saber ou o que MUDOU agora.
 {"pedido":{"tipo":"entrega"|"retirada"|null,"cliente":"","endereco":"rua e número","referencia":"","bairro":"","pagamento":"dinheiro"|"pix"|"credito"|"debito"|"cartao"|null,"trocoPara":null,"itens":[{"nome":"nome exato do cardápio","categoria":"categoria no cardápio","tamanho":"tamanho do cardápio, ou vazio se tem preço único","segundoSabor":"","borda":"","qtd":1,"obs":""}],"obs":""},"clienteConfirmou":false,"atendente":null,"cardapio":"","resposta":"texto para o cliente","atencao":""}
 - "itens": se entrar, sair ou mudar qualquer item, escreva a lista INTEIRA, com os itens que continuam. Se nenhum item mudou, deixe "itens" de fora.
-- Nos itens, deixe de fora "segundoSabor", "borda" e "obs" quando não houver, mas escreva sempre que o cliente disser algo deles.
+- Nos itens, deixe "obs" de fora quando não houver. "segundoSabor" é a outra metade da pizza meio a meio: um item só, nunca duas pizzas.
+- "cliente": na retirada, escreva o nome assim que o cliente disser, mesmo que tenha vindo na primeira mensagem.
 - "tipo": se o cliente já disse o que quer ou o endereço e não falou em buscar, é "entrega".
 - Nome ("cliente") só na retirada: na entrega, nunca peça.
+- "clienteConfirmou": true só se a última mensagem confirma a comanda mostrada sem mudar nada. Se ele mudar algo (até o pagamento), é false e a comanda é mostrada de novo.
+- Antes de o cliente confirmar a comanda, nunca diga que o pedido foi anotado ou que já vai para a cozinha.
 - "atencao": só o que o atendente precisa saber e não está no pedido, em uma frase curta (pressa, dúvida, combinado). Quase sempre fica de fora.`;
 
 /** Lê o JSON do modelo e troca o campo "cardapio" pela marca que o bot.js entende. */

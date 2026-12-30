@@ -50,7 +50,9 @@ export function formatoEstrito({ mudancas = false, atual = null } = {}) {
     pedido.required = ['tipo', 'endereco', 'bairro', 'pagamento'].filter(k => !a[k]);
     if (a.trocoPara == null && (!a.pagamento || a.pagamento === 'dinheiro')) pedido.required.push('trocoPara');
     if (!a.itens?.length) pedido.required.push('itens');
-    pedido.properties.itens.items.required = ['nome', 'categoria', 'tamanho', 'qtd'];
+    if (!a.cliente && a.tipo !== 'entrega') pedido.required.push('cliente'); // na retirada o nome falta até ser dito
+    // Sem segundoSabor obrigatório, o meio a meio virava duas pizzas.
+    pedido.properties.itens.items.required = ['nome', 'categoria', 'tamanho', 'segundoSabor', 'borda', 'qtd'];
     const f = objeto({ pedido, clienteConfirmou: p.clienteConfirmou, atendente: p.atendente, cardapio: CARDAPIOS, resposta: p.resposta, atencao: texto });
     f.required = f.required.filter(k => k !== 'atencao');
     return f;
