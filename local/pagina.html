@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ensaio com IA local</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161312);--ink:light-dark(#1b1412,#f4ece8);--fraco:light-dark(#6a5c57,#b5a6a0);--risco:light-dark(#dccfc8,#3d3431);--vinho:#8e1b14;--papel:light-dark(#fff8dc,#2b2616);--amarelo:#ffc72c;--erro:light-dark(#b3201a,#ff9088)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--vinho);color:#fff;padding:14px 20px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
+h1{font-size:24px;line-height:1.1;margin:0;font-weight:800}h2{font-size:18px;margin:0 0 8px;font-weight:800}
+header p{margin:2px 0 0;font-size:14px;color:#ffe3df}
+main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);height:calc(100% - 78px);min-height:560px}
+#chat{display:flex;flex-direction:column;background:#0c0f0d;color:#d6e2d8;color-scheme:dark;height:100%;min-height:0;font:15px/1.5 "JetBrains Mono",ui-monospace,"Roboto Mono",monospace}
+#lista{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.m{white-space:pre-wrap;overflow-wrap:anywhere}.m b{display:block;font-weight:700;color:#ffc72c}
+.m.cliente{color:#fff}.m.cliente b{color:#6fe08a}.m.atendente b{color:#ff9a90}
+.fotos{display:flex;gap:8px;overflow-x:auto;margin-top:6px}.fotos img{height:230px;width:auto;flex:none;cursor:zoom-in}.fotos.g img{height:auto;width:min(100%,520px);cursor:zoom-out}
+.cursor::after{content:"";display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#ffc72c;animation:pisca 1s steps(1) infinite}
+@keyframes pisca{50%{opacity:0}}@media(prefers-reduced-motion:reduce){.cursor::after{animation:none}}
+#vazio{color:#9fb0a3}
+#ideias{padding:0 16px 8px;overflow-y:auto}#ideias button{display:block;width:100%;text-align:left;font-weight:400;background:none;border:0;border-radius:0;color:#d6e2d8;padding:8px 0}#ideias button::before{content:"> ";color:#ffc72c}#ideias button:hover{color:#ffc72c}
+#aviso{color:#ff9a90}
+form{display:flex;gap:8px;padding:10px 16px 14px}
+input,textarea,select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--risco);border-radius:10px;padding:10px 12px;min-height:44px}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--risco);background:var(--bg);color:var(--ink);cursor:pointer}
+button.p{background:var(--vinho);border-color:var(--vinho);color:#fff}form button{flex:none}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--amarelo);outline-offset:2px}
+#f{border-top:1px solid #2b352e;align-items:center;padding-block:8px}#f label{flex:none;margin:0;font:inherit;font-weight:700;color:#6fe08a}#f input{background:none;border:0;border-radius:0;padding:8px 0;font-size:16px;color:#fff;caret-color:#6fe08a}#f input:focus{outline:0}#f:focus-within{border-top-color:#6fe08a}#f button{background:none;border-color:#6fe08a;color:#6fe08a}
+#lado{overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:20px}
+#papel{background:var(--papel);padding:16px 18px;border-top:6px solid var(--amarelo);white-space:pre-wrap;overflow-wrap:anywhere}
+#papel b{font-size:22px}#estado{font-weight:800;font-size:20px;margin:0}#motivo{color:var(--erro);margin:4px 0 0}
+#aviso{padding:0 16px 8px}#aviso:empty,#motivo:empty{display:none}
+.fila{display:flex;flex-wrap:wrap;gap:8px}p{margin:0}label{display:block;font-size:14px;font-weight:600;margin-top:10px}details summary{cursor:pointer;font-weight:600;min-height:32px}
+.nota{font-size:14px;color:var(--fraco)}[hidden]{display:none!important}#resp{padding:0}
+@media(max-width:640px){html,body,main{height:auto}main{grid-template-columns:minmax(0,1fr)}#chat{height:74vh;min-height:440px}#lado{padding:20px 16px}}
+</style></head><body>
+<header><div><h1>Ensaio com IA local</h1><p>Escreva como se fosse o cliente. Quem responde é a IA deste computador. Nada vai ao WhatsApp nem à cozinha.</p></div>
+<div class="fila"><button id="copiar">Copiar conversa</button><button id="nova">Nova conversa</button></div></header>
+<main><section id="chat" aria-label="Conversa"><div id="lista" aria-live="polite"></div><p id="aviso" role="status"></p>
+<div id="ideias"></div>
+<form id="f"><label for="texto" aria-label="Mensagem do cliente">cliente $</label><input id="texto" autocomplete="off" enterkeyhint="send"><button class="p" id="enviar">Enviar</button></form></section>
+<section id="lado" aria-label="Tela do atendente">
+<div><p id="estado"></p><p id="motivo"></p></div>
+<div id="acoes" class="fila"><button class="p" id="confirmar">Confirmar pedido</button><button id="recusar">Recusar</button></div>
+<div id="humano"><form id="resp"><input id="fala" autocomplete="off" aria-label="Resposta do atendente" placeholder="Responder como atendente"><button>Enviar</button></form><button id="devolver" style="margin-top:8px">Devolver ao bot</button></div>
+<div><h2>Resumo da conversa</h2><p id="resumo"></p></div>
+<div><h2>Comanda</h2><div id="papel"></div></div>
+<details><summary>Informações da casa</summary>
+<label for="dia">Dia do teste</label><select id="dia"><option>segunda-feira<option>terça-feira<option>quarta-feira<option>quinta-feira<option>sexta-feira<option>sábado<option>domingo</select>
+<label for="hora">Hora do teste</label><input id="hora" type="time">
+<label for="falta">Acabou hoje</label><input id="falta" placeholder="Ex.: pãozinho de frango, coxinha">
+<label for="cartao">Taxa da máquina no cartão, por pedido (R$)</label><input id="cartao" inputmode="decimal" placeholder="Em branco: sem taxa">
+<label for="pix">Chave Pix</label><input id="pix" autocomplete="off" placeholder="Em branco, o atendente manda a chave">
+<label for="cadastro">Endereço já cadastrado do cliente</label><input id="cadastro" autocomplete="off" placeholder="Simula um cliente que já comprou antes">
+<label for="horario">Horário de funcionamento</label><input id="horario" placeholder="Em branco: todos os dias, menos terça, das 18h às 22h">
+<label for="tempo">Tempo de entrega</label><input id="tempo" placeholder="Em branco: até 60 minutos">
+<label for="extra">Outra informação que o bot deve saber</label><textarea id="extra" rows="3"></textarea>
+<p class="nota" style="margin-top:8px">Vale para a próxima mensagem. Fica salvo só neste navegador.</p></details>
+<p class="nota" id="conta"></p>
+</section></main>
+<script src="/bot/cardapio.js"></script><script src="/bot/bot.js"></script>
+<script>{
+const $=i=>document.getElementById(i),K='ensaio-ia-local-v1';
+let c=Bot.nova(),cfg={dia:'sexta-feira',hora:'20:00',falta:'',cartao:'1,00',pix:'',cadastro:'',horario:'',tempo:'',extra:''},espera=0,ocupado=false,vez=0,pos=null,parar=null,tempo=0;
+const IDEIAS=['Boa noite','Manda o cardápio','Quais sabores de pizza tem?','2 bauru, rua 9 número 120, no pix','Vou querer um pastel grande de carne de sol','Oi, quero uma G metade calabresa metade frango com borda de catupiry','Quanto fica 100 salgados?','Meu pedido veio errado'];
+const FOTOS=[['5','pizzas e bordas','pizzas'],['2','pães recheados e salgados','paes'],['3','pastéis','pasteis'],['6','sanduíches e adicionais','sanduiches'],['4','bebidas','bebidas']];
+const CAMPOS=['dia','hora','falta','cartao','pix','cadastro','horario','tempo','extra'];
+const guardar=()=>{try{localStorage.setItem(K,JSON.stringify({c,cfg}))}catch{}};
+const el=(t,cl,tx)=>{const e=document.createElement(t);if(cl)e.className=cl;e.textContent=tx;return e};
+const nb=t=>t.replaceAll('R$ ','R$\u00a0');
+const doBot=()=>c.msgs.filter(m=>m.de!=='cliente').reduce((n,m)=>n+(m.tipo==='cardapio'?(m.fotos??FOTOS).length:1),0); // cada foto é uma mensagem cobrada
+// *texto* vira negrito, como no WhatsApp.
+const negrito=t=>t.split(/\*([^*\n]+)\*/).map((x,i)=>i%2?el('strong','',x):x);
+const fotos=q=>{const d=el('div','fotos','');for(const [n,t,k] of FOTOS){if(q&&!q.includes(k))continue;const i=new Image();i.src=`/cardapio/cardapio-${n}.jpg`;i.alt='Cardápio: '+t;i.width=720;i.height=1215;i.onclick=()=>d.classList.toggle('g');d.append(i)}return d};
+function desenhar(){
+  const L=$('lista');L.replaceChildren();
+  if(!c.msgs.length)L.append(el('p','','Escreva a primeira mensagem do cliente ou toque em um exemplo.')),L.lastChild.id='vazio';
+  for(const m of c.msgs){const b=el('div','m '+m.de,'');b.append(el('b','',{cliente:'cliente $',bot:'bot >',atendente:'atendente >'}[m.de]),...(m.tipo==='cardapio'?[fotos(m.fotos)]:negrito(nb(m.texto))));L.append(b)}
+  if(ocupado){const b=el('div','m cursor','');b.append(el('b','','bot >'),'digitando ');L.append(b)};
+  L.scrollTop=L.scrollHeight;
+  const E={bot:c.msgs.length?'O bot está atendendo':'Aguardando o cliente',conferir:'Aguardando sua conferência',cozinha:'Confirmado. Aqui a comanda seria impressa na cozinha.',recusado:'Pedido recusado',atendente:'Uma pessoa precisa responder'};
+  $('estado').textContent=E[c.estado];$('motivo').textContent=c.estado==='atendente'?c.motivo:c.estado==='conferir'&&c.pedido.pagamento==='pix'?'Pagamento por Pix: confira o comprovante antes de confirmar.':'';
+  $('acoes').hidden=c.estado!=='conferir';$('humano').hidden=!['atendente','recusado','cozinha'].includes(c.estado);
+  $('resumo').textContent=c.resumo||'Aparece aqui depois da primeira resposta do bot.';
+  const v=Bot.validar(c.pedido,cfg),P=$('papel');P.replaceChildren();
+  if(!v.linhas.length)P.textContent='Nenhum item ainda.';
+  else{const p=c.pedido;for(const l of v.linhas)P.append(`${l.qtd}x ${l.nome}  ${nb(Bot.brl(l.total))}${l.obs?`\n   ${l.obs}`:''}\n`);
+    if(p.tipo==='entrega')P.append(`Taxa de entrega${v.bairro?` (${v.bairro.nome})`:''}  ${v.bairro?Bot.brl(v.taxa):'falta o bairro'}\n`);
+    if(v.maquina)P.append(`Taxa da máquina  ${nb(Bot.brl(v.maquina))}\n`);
+    P.append(el('b','','Total '+Bot.brl(v.total)));
+    P.append('\n\n'+[p.tipo==='entrega'?'Entrega: '+[p.endereco,p.bairro,p.referencia].filter(Boolean).join(', '):p.tipo==='retirada'?'Retirada na pizzaria':'',p.cliente&&'Nome: '+p.cliente,p.pagamento&&'Pagamento: '+Bot.PAG[p.pagamento]+(v.troco?`, troco para ${nb(Bot.brl(v.troco))}`:''),p.obs&&'Observação: '+p.obs].filter(Boolean).join('\n'));
+    if(v.falta.length)P.append('\n\nFalta: '+v.falta.join(', '))}
+  const n=doBot();$('conta').textContent=n?(tempo?`Última resposta em ${(tempo/1000).toFixed(1).replace('.',',')} s. `:'')+`${n} ${n===1?'mensagem enviada':'mensagens enviadas'} pela pizzaria nesta conversa. No WhatsApp, as primeiras 1.000 do mês são grátis e cada uma depois custa R$ 0,035.`:'';
+  $('devolver').disabled=$('confirmar').disabled=$('recusar').disabled=ocupado;$('ideias').hidden=c.msgs.length>0;guardar();
+}
+// Junta mensagens seguidas em uma resposta só. Se o cliente escrever enquanto o bot
+// responde, a resposta antiga é descartada e o bot lê tudo de novo.
+function agendar(ms=2500){clearTimeout(espera);parar?.abort();vez++;ocupado=true;espera=setTimeout(rodar,ms);desenhar()}
+async function rodar(){
+  const id=vez,copia=structuredClone(c);
+  try{
+    parar=new AbortController();const t0=Date.now(),{signal}=parar;
+    await Bot.responder(copia,cfg,async turnos=>{
+      const r=await fetch('/perguntar',{method:'POST',signal,headers:{'content-type':'application/json'},body:JSON.stringify({cfg,turnos})}),d=await r.json();
+      if(!r.ok)throw new Error(d.erro);return d});
+    if(id!==vez)return;c=copia;tempo=Date.now()-t0;
+  }catch(e){
+    if(id!==vez)return;
+    const volta=[];while(c.msgs.at(-1)?.de==='cliente')volta.unshift(c.msgs.pop().texto);
+    if(!$('texto').value)$('texto').value=volta.join(' ');
+    $('aviso').textContent=e.message==='desligada'?'A IA está desligada ou ainda carregando. Confira a janela dela no computador e toque em Enviar.':'O bot não conseguiu responder agora. Toque em Enviar para tentar de novo.';
+  }
+  ocupado=false;desenhar();
+}
+function enviar(t){pos=null;t=t.trim();if(!t)return;c.msgs.push({de:'cliente',texto:t.slice(0,2000),hora:Date.now()});$('texto').value='';$('aviso').textContent='';
+  // Com uma pessoa atendendo, o bot fica quieto.
+  if(['bot','conferir'].includes(c.estado))agendar();
+  else{if(c.estado==='cozinha'){c.estado='atendente';c.motivo='O cliente escreveu depois do pedido confirmado.'}desenhar()}}
+const falar=t=>c.msgs.push({de:'atendente',texto:t,hora:Date.now()});
+$('f').onsubmit=e=>{e.preventDefault();enviar($('texto').value)};
+$('texto').onkeydown=e=>{ // setas: mensagens anteriores, como em um terminal
+  if(!['ArrowUp','ArrowDown'].includes(e.key))return;const h=c.msgs.filter(m=>m.de==='cliente').map(m=>m.texto);if(!h.length)return;e.preventDefault();
+  pos=Math.max(0,Math.min(h.length,(pos??h.length)+(e.key==='ArrowUp'?-1:1)));$('texto').value=h[pos]??''};
+for(const t of IDEIAS){const b=el('button','',t);b.onclick=()=>enviar(t);$('ideias').append(b)}
+$('resp').onsubmit=e=>{e.preventDefault();const t=$('fala').value.trim();if(!t)return;falar(t);$('fala').value='';desenhar()};
+$('confirmar').onclick=()=>{if(ocupado)return;c.estado='cozinha';falar(`Pedido confirmado, já estamos preparando! 🍕\n\nA gente avisa quando ${c.pedido.tipo==='retirada'?'estiver pronto':'sair para entrega'}.`);desenhar()};
+$('recusar').onclick=()=>{if(ocupado)return;c.estado='recusado';desenhar();$('fala').focus()};
+$('devolver').onclick=()=>{c.estado='bot';c.motivo='';c.mostrada='';if(c.msgs.at(-1)?.de==='cliente')agendar(0);else desenhar()};
+$('nova').onclick=()=>{vez++;parar?.abort();tempo=0;clearTimeout(espera);ocupado=false;c=Bot.nova();$('aviso').textContent='';desenhar();$('texto').focus()};
+$('copiar').onclick=async()=>{const N={cliente:'Cliente',bot:'Bot',atendente:'Atendente'};
+  const t=c.msgs.map(m=>`${N[m.de]}: ${m.texto}`).join('\n\n')+`\n\n---\nEstado: ${$('estado').textContent} ${c.motivo}\nResumo: ${c.resumo}\nPedido: ${JSON.stringify(c.pedido)}\nUso: ${JSON.stringify(c.uso)}`;
+  try{await navigator.clipboard.writeText(t);$('copiar').textContent='Copiado'}catch{$('copiar').textContent='Não deu para copiar'}setTimeout(()=>$('copiar').textContent='Copiar conversa',2000)};
+for(const k of CAMPOS)$(k).oninput=()=>{cfg[k]=$(k).value.trim();guardar()};
+const abrir=()=>{let d;try{d=JSON.parse(localStorage.getItem(K))}catch{}
+  if(d?.c?.msgs){c={...Bot.nova(),...d.c};cfg={...cfg,...d.cfg}}
+  for(const k of CAMPOS)$(k).value=cfg[k];
+  // Se a página recarregou com o bot respondendo, devolve a mensagem para reenviar.
+  if(['bot','conferir'].includes(c.estado)){const v=[];while(c.msgs.at(-1)?.de==='cliente')v.unshift(c.msgs.pop().texto);$('texto').value=v.join(' ')}
+  desenhar()};
+abrir();
+}</script></body></html>
