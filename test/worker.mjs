@@ -252,7 +252,8 @@ const testes = {
   },
   'IA local desligada: tenta de novo e chama uma pessoa': [{ IA_KEY: 'i' }, async t => {
     await t.meta('quero pedir'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000);
-    assert.equal((await t.conversa()).motivo, 'A IA local está desligada.'); assert.equal(t.claude.length, 0);
+    await ate(async () => (await t.conversa()).motivo === 'A IA local está desligada.', 'motivo no app'); // a cópia para o app sai logo depois do envio
+    assert.equal(t.claude.length, 0);
   }],
   'avisa o computador da loja na hora, só com a chave e sem dados': async t => {
     const ligar = chave => t.mf.dispatchFetch('https://bot.test/comanda/avisos', { headers: { upgrade: 'websocket', authorization: 'Bearer ' + chave } });

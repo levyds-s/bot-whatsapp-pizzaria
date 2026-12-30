@@ -70,6 +70,11 @@ globalThis.Bot = (() => {
     }
     return erros;
   }
+  // Pergunta não confirma o pedido, mesmo que a IA diga que sim: "vocês já mandaram pra cozinha?", "demora quanto".
+  function perguntou(c) {
+    const fala = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto ?? '').join(' ');
+    return fala.includes('?') || /^(?:mas |e |ai )?(?:quanto|quantos|quantas|quando|qual|quais|onde|cade|como|que horas?|por ?que|sera que|demora|aceita|aceitam|tem|(?:voces|vcs|ja) (?:ja )?(?:mandaram|enviaram|fizeram|aceitam?|tem|entregam?|foi|saiu|sai|ta|esta))\b/.test(norm(fala));
+  }
   // Frases que a IA às vezes escreve e não valem aqui: pergunta de pagamento já respondido,
   // e "vai para a cozinha" antes de o cliente confirmar. As marcas [[...]] ficam sempre.
   function semFrasesErradas(texto, p) {
@@ -78,7 +83,7 @@ globalThis.Bot = (() => {
       const n = norm(f);
       if (pago && f.includes('?') && /\b(pix|cartao|credito|debito|dinheiro|pagamento|pagar|troco)\b/.test(n) && !/\b(comprovante|chave)\b/.test(n)) return true;
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
-      if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora)\b/.test(n)) return false;
+      if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
       return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
     };
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
@@ -405,7 +410,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // Trocar o pagamento para o cartão antes do sim muda o total (taxa da máquina): a comanda aparece de novo.
     const jaVista = !!c.mostrada && c.mostrada === marca(p) && (c.estado === 'conferir' || !c.pedido.pagamento || v.maquina === validar(c.pedido, cfg).maquina);
     c.pedido = p; c.motivo = '';
-    if (v.completo && r.clienteConfirmou === true && jaVista) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg)); return r; }
+    const duvida = r.clienteConfirmou === true && jaVista && v.completo && perguntou(c);
+    if (v.completo && r.clienteConfirmou === true && jaVista && !duvida) { c.estado = 'conferir'; dizer(ANOTADO(p, v, cfg)); return r; }
     if (c.estado === 'conferir' && jaVista) { dizer(r.resposta.replaceAll('[[COMANDA]]', comanda(p, v)).trim()); return r; }
     c.estado = 'bot';
     // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
@@ -416,6 +422,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     }
     // O pedido mudou de valor: o cliente sempre fica sabendo do novo total.
     if (v.linhas.length && v.total !== antes && !texto.includes('[[COMANDA]]') && !texto.includes(brl(v.total))) texto += `\n\nO total fica em ${valor}.`;
+    if (duvida && !texto.includes('?')) texto += '\n\nPosso confirmar o pedido?';
     const parcial = v.linhas.map(x => `${x.qtd}x ${x.nome}`).concat(v.linhas.length ? ['', `*Total:* ${valor}`] : []).join('\n');
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
     return r;
