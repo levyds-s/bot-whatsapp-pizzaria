@@ -266,13 +266,12 @@ const testes = {
   }],
   'IA local com resposta curta: só o que mudou, e o resto do pedido continua': [{ IA_KEY: 'i', RESPOSTA_CURTA: 'sim' }, async t => {
     const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket, perguntas = []; ws.accept();
-    const curtas = [{ pedido: pedido({ itens: [{ nome: 'Calabresa', categoria: 'Pizzas', tamanho: 'G', qtd: 1 }] }), resposta: 'Anotei!' }, { pedido: { pagamento: 'cartao' }, resposta: 'Troquei!', atencao: 'Está com pressa.' }, { pedido: {}, clienteConfirmou: true, resposta: 'Certo!' }];
+    const curtas = [{ pedido: pedido({ itens: [{ nome: 'Calabresa', categoria: 'Pizzas', tamanho: 'G', qtd: 1 }] }), resposta: 'Anotei!' }, { pedido: { pagamento: 'cartao' }, resposta: 'Troquei!', atencao: 'Está com pressa.' }];
     ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); ws.send(JSON.stringify({ id: p.id, ms: 1, texto: JSON.stringify({ clienteConfirmou: false, atendente: null, cardapio: '', ...curtas[perguntas.push(p) - 1] }) })); });
     await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 32,00'), 'comanda');
     assert(!perguntas[0].fixas.includes('"resumo"')); assert(perguntas[0].formato.properties.pedido.required.includes('itens'));
-    await t.meta('melhor no cartão, e estou com pressa'); await ate(() => t.disse('R$ 33,00'), 'total novo');
-    assert.deepEqual(perguntas[1].formato.properties.pedido.required, []);
-    await t.meta('sim'); const { corpo } = await t.pega('/bot/pedido');
+    await t.meta('melhor no cartão, e estou com pressa'); const { corpo } = await t.pega('/bot/pedido'); // sem outro "sim"
+    assert.deepEqual(perguntas[1].formato.properties.pedido.required, []); 
     assert.equal(corpo.total, 3300); assert.equal(corpo.pedido.endereco, 'Rua 9, 120');
     assert(corpo.resumo.includes('1x Pizza Calabresa (G)')); assert(corpo.resumo.includes('Está com pressa.'));
     ws.close();
