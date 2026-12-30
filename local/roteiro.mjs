@@ -64,6 +64,7 @@ const lista = arg('testes') ? (await import(pathToFileURL(arg('testes')).href)).
 const tempos = [], saida = [];
 for (const t of lista.filter(t => !so || so.includes(t.n))) {
   const cfg = { dia: 'sexta-feira', hora: '20:00', cartao: '1,00', falta: '', ...t.cfg }, c = Bot.nova(), erros = [];
+  t.inicio?.(c); // conversa que já começou, como depois do pedido confirmado
   const perguntar = criarPerguntar({ url, modelo, cfg, tempos, exemplos, curto: process.argv.includes('--curto'), mudancas: process.argv.includes('--mudancas') });
   const dizer = async textos => { for (const x of [textos].flat()) c.msgs.push({ de: 'cliente', texto: x }); await Bot.responder(c, cfg, perguntar); };
   try {

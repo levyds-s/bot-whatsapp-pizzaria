@@ -159,6 +159,31 @@ await t('obrigado não fecha; aceita cartão não troca o pagamento; mudança fe
   const g=await abre();await diz(g,'vou buscar aí, meu nome é Ana',{resposta:'Ah, vai buscar sim? Anotei seu nome aqui, Ana.',pedido:P({tipo:'retirada',endereco:'',bairro:'',itens:b})});assert.equal(g.estado,'conferir');
   const h=await abre('🍕\n\n[[COMANDA]]\n\nO preparo só começa depois que o comprovante chegar, tá certo?\n\nTudo certo?');assert(h.msgs.at(-1).texto.startsWith('*Seu pedido*')&&h.msgs.at(-1).texto.endsWith('comprovante chegar.\n\nTudo certo?'),h.msgs.at(-1).texto);
   assert.equal(await diz(h,'obrigado',{resposta:'De nada! Já estou passando o pedido para a cozinha. 🍕 Podemos seguir com o pedido?'}),'De nada!\n\nPosso confirmar o pedido?')});
+{
+const b=q=>[{nome:'Bauru',qtd:q}],E={cliente:'',endereco:'Rua 9, 120',bairro:'Residencial Raquel de Queiroz'},K={cartao:'1,00',...PIX};
+const pronto=(min=5,o={})=>{const c=conv('2 bauru, rua 9 120, pix');c.msgs.push({de:'bot',texto:'Pedido confirmado, já estamos preparando! 🍕'});return Object.assign(c,{estado:'cozinha',confirmado:Date.now()-min*6e4,numero:7,cobrado:'x',pedido:P({...E,itens:b(2),...o})})};
+const diz=async(c,f,o)=>{const q=o===undefined?fila():fila(R({pedido:c.pedido,...o}),R({pedido:c.pedido,...o}));c.msgs.push({de:'cliente',...(typeof f==='string'?{texto:f}:f)});const n=c.msgs.length;await responder(c,K,q);return Object.assign(new String(c.msgs.slice(n).map(m=>m.texto).join('|')),{n:q.n})};
+await t('depois do pedido confirmado o bot continua, sem chamar ninguém',async()=>{
+  for(const [f,min,y] of [['obrigado',5,'Por nada'],['ok',90,'Combinado'],['demora muito?',20,'até 60 minutos'],['já saiu?',10,'avisa por aqui'],['boa tarde',10,'já foi confirmado'],['já paguei',5,'confere o comprovante'],[{texto:'[Imagem]',midia:{id:'1'}},5,'Recebi'],['manda o pix de novo',5,Bot.codigoPix({chave:PIX.pix,valor:2500})]]){const c=pronto(min),x=await diz(c,f);assert(x.includes(y),x);assert.equal(c.estado,'cozinha',f);assert.equal(x.n,0)}
+  const c=pronto(),x=await diz(c,'vocês abrem amanhã?',{resposta:'Abrimos sim, das 18h às 22h. [[COMANDA]] Posso confirmar o pedido?'});assert.equal(String(x),'Abrimos sim, das 18h às 22h.');assert.equal(c.estado,'cozinha');
+  const d=pronto(),y=await diz(d,'aceita cartão?',{resposta:'Aceitamos sim!',pedido:P({...E,itens:b(2),pagamento:'cartao'})});assert.equal(String(y),'Aceitamos sim!');assert.equal(d.pedido.pagamento,'pix');assert.equal(d.estado,'cozinha')});
+await t('depois do pedido confirmado: problema, cancelar, pessoa e atraso chamam alguém',async()=>{
+  for(const [f,min] of [['veio errado',40],['faltou o refrigerante',50],['chegou tudo frio',50],['quero cancelar o pedido',3],['quero falar com alguém',3],['cadê meu pedido?',75],['ainda não chegou',80]]){const c=pronto(min),x=await diz(c,f);assert.equal(c.estado,'atendente',f);assert(/uma pessoa/.test(x),x)}
+  const c=pronto();await diz(c,'tenho alergia a ovo, tem ovo?',{resposta:'x'});assert.equal(c.estado,'atendente')});
+await t('muito depois, "boa tarde" ou um item é outro pedido, sem os itens do anterior',async()=>{
+  const c=pronto(86),x=await diz(c,'boa tarde');assert(/^Oi|^Boa/.test(x)&&!x.includes('confirmado'),x);assert.equal(c.estado,'bot');assert.equal(c.outro,'novo');assert.equal(c.pedido.itens.length,0);assert.equal(c.pedido.endereco,'Rua 9, 120');assert.equal(c.msgs.length,4);
+  delete c.outro;let vi;c.msgs.push({de:'cliente',texto:'uma calabresa G, pix'});await responder(c,K,async t=>{vi=JSON.stringify(t.slice(1));return R({resposta:'Anotei!',pedido:P({...E,itens:[{nome:'Calabresa',tamanho:'G',qtd:1}]})})});assert(!/2 bauru/i.test(vi)&&/boa tarde/.test(vi));assert(c.msgs.at(-1).texto.endsWith('Tudo certo?'));assert.equal(c.msgs[0].texto,'2 bauru, rua 9 120, pix');
+  const d=pronto(10);await diz(d,'quero fazer outro pedido, um bauru',{resposta:'Anotei!',pedido:P({...E,itens:b(1)})});assert.equal(d.outro,'novo');assert.equal(d.pedido.itens[0].qtd,1);assert(!d.altera)});
+await t('mudança em pedido confirmado: a equipe confere, sem prometer, e o Pix cobra só a diferença',async()=>{
+  const c=pronto(),x=await diz(c,'põe mais um bauru',{resposta:'Certo!',pedido:P({...E,itens:b(3)})});assert.equal(c.estado,'conferir');assert.equal(c.outro,'mudanca');assert(x.includes('R$ 37,00')&&x.includes('se ainda dá tempo')&&x.includes('só a diferença')&&!x.includes('br.gov.bcb'),x);
+  assert.equal(c.altera.total,2500);const m=Bot.mudancaAceita(c,K);assert(m[0].texto.includes('R$ 12,00'));assert.equal(m[1].texto,Bot.codigoPix({chave:PIX.pix,valor:1200}));assert(!c.altera);assert.equal(c.valorPix,1200);
+  const d=pronto();await diz(d,'tira um bauru',{pedido:P({...E,itens:b(1)})});assert.equal(d.estado,'conferir');const n=Bot.mudancaAceita(d,K);assert.equal(n.length,1);assert(n[0].texto.includes('diferença de R$ 12,00'));
+  const e=pronto(5,{pagamento:'dinheiro',trocoPara:0});await diz(e,'é na rua 9 130',{pedido:P({...E,endereco:'Rua 9, 130',pagamento:'dinheiro',trocoPara:0,itens:b(2)})});assert.equal(e.estado,'conferir');assert.equal(Bot.mudancaAceita(e,K).length,1);
+  const f=pronto(),y=await diz(f,'dá tempo de colocar mais um bauru?',{resposta:'Vou ver!',pedido:P({...E,itens:b(3)})});assert.equal(f.estado,'bot');assert(y.endsWith('Tudo certo?'),y);assert((await diz(f,'sim',{clienteConfirmou:true})).includes('se ainda dá tempo'));assert.equal(f.estado,'conferir');
+  const g=pronto();await diz(g,'dá tempo de colocar mais um bauru?',{resposta:'Vou ver!',pedido:P({...E,itens:b(3)})});await diz(g,'deixa pra lá');assert.equal(g.estado,'cozinha');assert.equal(g.pedido.itens[0].qtd,2);
+  const h=pronto();await diz(h,'cancela um bauru',{pedido:P({...E,itens:b(1)})});assert.equal(h.estado,'conferir');
+  const i=pronto();await diz(i,'coloquei o endereço errado, é rua 9 130',{pedido:P({...E,endereco:'Rua 9, 130',itens:b(2)})});assert.equal(i.estado,'conferir')});
+}
 await t('a comanda não pede para conferir duas vezes',async()=>{
   const e=conv('x');await responder(e,{},fila(R({resposta:'Confirma o pedido?'})));assert(e.msgs.at(-1).texto.includes('Total:')&&e.msgs.at(-1).texto.match(/\?/g).length===1);
   const c=conv('x');await responder(c,{},fila(R({resposta:'Confere se o pedido tá certinho?\n\n[[COMANDA]]\n\nTudo certo?'})));assert.equal(c.msgs.at(-1).texto.match(/\?/g).length,1);assert(!c.msgs.at(-1).texto.includes('Confere'));
@@ -182,7 +207,7 @@ await t('pergunta não confirma o pedido, mesmo que a IA diga que sim',async()=>
   const e=await abre();e.msgs.push({de:'cliente',texto:'demora quanto?'});await responder(e,{},fila(R({resposta:'Até 60 minutos, viu?'})));assert.equal(e.msgs.at(-1).texto,'Até 60 minutos, viu?\n\nPosso confirmar o pedido?');
   e.msgs.push({de:'cliente',texto:'e onde fica?'});await responder(e,{},fila(R({resposta:'No Residencial. Só falta você confirmar.'})));assert.equal(e.msgs.at(-1).texto,'No Residencial. Só falta você confirmar.');
   for(const x of ['sim','pode mandar','tá certo, pode fazer','isso mesmo, vou esperar','já pode mandar','vocês podem mandar']){const c=await abre();await diz(c,x,'Certo!');assert.equal(c.estado,'conferir',x)}
-  const c=await abre();await diz(c,'sim','Certo!');const m=await diz(c,'demora muito?','Até 60 minutos.');assert.equal(c.estado,'conferir');assert.equal(m,'Até 60 minutos.')});
+  const c=await abre();await diz(c,'sim','Certo!');const m=await diz(c,'demora muito?','Até 60 minutos.');assert.equal(c.estado,'conferir');assert(m.includes('até 60 minutos')&&m.includes('com a equipe'),m)});
 await t('espera menos só quando a mensagem está completa',()=>{
   assert.deepEqual(['cardápio','quanto é o bauru?','oi','boa noite','uma calabresa g'].map(x=>Bot.completa(conv(x),{})),[true,true,false,false,false]);assert.equal(Bot.completa({...nova(),msgs:[{de:'cliente',audio:'a'}]},{}),false)});
 await t('sim na hora só fecha logo depois da comanda',async()=>{

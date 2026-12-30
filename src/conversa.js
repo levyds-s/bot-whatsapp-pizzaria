@@ -20,6 +20,8 @@ const SEM_PEDIDO = 'Desculpa, não consegui passar seu pedido para a loja, entã
 const RECUSADO = 'A equipe não conseguiu aceitar seu pedido agora.\n\nUma pessoa vai falar com você por aqui.';
 // O app da comanda exige uma forma de pagamento. Quem paga na retirada vai como dinheiro (sem taxa), com o aviso na observação.
 const paraComanda = p => p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { ...p, ...(!p.pagamento && { pagamento: 'dinheiro', trocoPara: null }), obs: ['PAGA NA RETIRADA' + (p.pagamento ? '' : ', forma a combinar'), p.obs].filter(Boolean).join('. ') };
+// O app da comanda não reabre pedido confirmado. A mudança vai como um pedido que substitui o anterior, e isso sai impresso em OBS.
+const mudanca = (p, a) => a ? { ...p, obs: [`ALTERA O PEDIDO ${a.numero ? 'Nº ' + a.numero : 'ANTERIOR'}: vale só esta comanda, não fazer os dois`, p.obs].filter(Boolean).join('. ') } : p;
 const CONFIRMADO = p => `Pedido confirmado, já estamos preparando! 🍕\n\nA gente avisa quando ${p.tipo === 'retirada' ? 'estiver pronto' : 'sair para entrega'}.`;
 
 export class Conversa extends DurableObject {
@@ -94,6 +96,11 @@ export class Conversa extends DurableObject {
     if (fala) this.#dizer(fala);
     this.#nota(`Aqui uma pessoa assumiria a conversa. Motivo: ${motivo} Mande #nova para recomeçar.`);
   }
+  /** A mudança não passou: vale o pedido que a equipe já tinha confirmado. */
+  #semMudanca(porque) {
+    Bot.voltarAoConfirmado(this.s.c); this.s.fechado = 'confirmado';
+    this.#dizer(Bot.naoMudou(this.s.c, casa(this.env, this.s.cadastro, this.app), porque));
+  }
   #largarPedido() { if (this.s?.enviado) this.ctx.waitUntil(this.env.FILA.getByName('loja').esquecer(this.s.pedidoId).catch(() => {})); }
 
   // ---- Chamadas de fora ----
@@ -124,9 +131,9 @@ export class Conversa extends DurableObject {
       const arquivo = lida.midia ?? (lida.audio && { id: lida.audio, tipo: lida.tipoAudio });
       if (arquivo) this.ctx.waitUntil(this.env.HISTORICO.getByName(nome).guardarArquivo({ id: m.id, nome, midia: arquivo.id, tipo: arquivo.tipo }).catch(e => console.error('Arquivo não anotado:', e.message)));
       s.ultimaMsg = m.id;
-      if (s.c.estado === 'cozinha') this.#pessoa('O cliente escreveu depois do pedido confirmado.');
-      else if (s.c.msgs.length > MAX_MENSAGENS && ['bot', 'conferir'].includes(s.c.estado)) this.#pessoa('Conversa longa demais.', CHAMAR);
-      else if (['bot', 'conferir'].includes(s.c.estado)) {
+      const atende = ['bot', 'conferir', 'cozinha'].includes(s.c.estado); // depois do pedido confirmado, o bot continua
+      if (s.c.msgs.length - (s.c.desde ?? 0) > MAX_MENSAGENS && atende) this.#pessoa('Conversa longa demais.', CHAMAR);
+      else if (atende) {
         // Se o bot já estava pensando, a resposta antiga é descartada e ele lê tudo de novo.
         s.vez++; s.falhas = 0;
         this.abortar?.abort();
@@ -153,17 +160,19 @@ export class Conversa extends DurableObject {
       if (texto.length > 4000) return nao('Resposta grande demais.');
       if (!humano) return nao('O bot está atendendo. Toque em Assumir para responder.');
       if (Date.now() - s.ultima > APAGAR_APOS) return nao('Passou de 24 horas da última mensagem do cliente; o WhatsApp não deixa responder.');
+      if (c.estado === 'cozinha') { s.vez++; this.abortar?.abort(); delete s.prazos.responder; c.estado = 'atendente'; c.motivo = 'Um atendente assumiu a conversa.'; } // sem os dois respondendo juntos
       c.msgs.push({ de: 'atendente', texto, hora: Date.now(), id, envio: 'enviando' });
       this.#mandar({ texto, ref: id });
     } else if (tipo === 'assumir') {
-      if (!humano) {
+      if (!humano || c.estado === 'cozinha') {
         s.vez++; this.abortar?.abort(); delete s.prazos.responder;
         c.estado = 'atendente'; c.motivo = 'Um atendente assumiu a conversa.';
       }
     } else if (tipo === 'devolver') {
       if (humano) {
         c.motivo = '';
-        if (s.fechado) {
+        if (s.fechado === 'confirmado' && c.confirmado) c.estado = 'cozinha'; // volta a atender sabendo do pedido
+        else if (s.fechado) {
           // O pedido anterior já foi fechado na comanda: o próximo é outro.
           s.pedidoId = crypto.randomUUID(); s.enviado = ''; s.cobrado = ''; c.mostrada = '';
           if (s.fechado === 'confirmado') c.pedido = Bot.nova().pedido;
@@ -282,7 +291,12 @@ export class Conversa extends DurableObject {
       // Uma mudança do pedido já está a caminho da comanda: a resposta dela decide.
       if (s.retida) return;
       s.fechado = corpo.estado;
-      if (s.c.estado === 'conferir' && corpo.estado === 'confirmado') { s.c.estado = 'cozinha'; this.#dizer(CONFIRMADO(s.c.pedido)); }
+      if (s.c.estado === 'conferir' && corpo.estado === 'confirmado') {
+        const numero = corpo.numero ?? s.comanda?.numero, mudou = !!s.c.altera;
+        Object.assign(s.c, { estado: 'cozinha', confirmado: Date.now(), numero });
+        if (mudou) this.#mandar(...Bot.mudancaAceita(s.c, casa(this.env, s.cadastro, this.app)).map(m => ({ texto: m.texto, ...(m.pix && { pix: { ...m.pix, ref: crypto.randomUUID() } }) })));
+        else this.#dizer(CONFIRMADO(s.c.pedido));
+      } else if (s.c.estado === 'conferir' && s.c.altera) this.#semMudanca('Não deu mais tempo de mudar.');
       else if (s.c.estado === 'conferir') this.#pessoa('A equipe recusou o pedido na comanda.', RECUSADO);
       else if (s.c.estado === 'bot') { s.vez++; this.abortar?.abort(); delete s.prazos.responder; this.#pessoa('O pedido foi fechado na comanda enquanto o cliente mudava algo.', CHAMAR); }
     }
@@ -317,7 +331,7 @@ export class Conversa extends DurableObject {
     }
     if (venceu('avisar') && this.s.retida) this.#dizer(SEM_LOJA);
     if (venceu('desistir') && this.s.retida) {
-      if (await this.env.FILA.getByName('loja').cancelar(this.s.tarefa)) { this.s.retida = null; this.s.enviado = ''; this.s.c.mostrada = ''; if (this.s.c.estado === 'conferir') this.s.c.estado = 'bot'; this.#dizer(SEM_PEDIDO); }
+      if (await this.env.FILA.getByName('loja').cancelar(this.s.tarefa)) { this.s.retida = null; this.s.enviado = ''; this.s.c.mostrada = ''; if (this.s.c.altera) this.#semMudanca('Desculpa, não consegui passar a mudança para a loja.'); else { if (this.s.c.estado === 'conferir') this.s.c.estado = 'bot'; this.#dizer(SEM_PEDIDO); } }
       else this.s.prazos.desistir = Date.now() + this.avisar; // a loja já buscou; a resposta está a caminho
     }
     if (venceu('fila')) await this.#paraFila();
@@ -405,6 +419,11 @@ export class Conversa extends DurableObject {
     if (velha()) return;
     s.falhas = 0;
     s.c = copia;
+    if (copia.estado === 'cozinha') s.fechado = 'confirmado'; // também quando ele desiste de mudar
+    if (copia.outro) { // outro pedido, ou mudança: o anterior já está fechado na comanda
+      s.pedidoId = crypto.randomUUID(); s.enviado = s.fechado = ''; if (copia.outro === 'novo') s.cobrado = ''; s.recusadoPelaComanda = false;
+      delete copia.outro;
+    }
     const falas = copia.msgs.slice(antes).flatMap(m => m.tipo === 'cardapio' ? m.fotos.map(f => ({ imagem: `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg` })) : [{ texto: m.texto, ...(m.pix && { pix: { ...m.pix, ref: crypto.randomUUID() } }) }]);
 
     if (copia.estado === 'atendente') { this.#mandar(...falas); return this.#pessoa(copia.motivo); }
@@ -434,8 +453,9 @@ export class Conversa extends DurableObject {
     s.prazos.avisar = Date.now() + this.avisar;
     s.prazos.desistir = Date.now() + DESISTIR_APOS;
     const audios = s.c.msgs.filter(m => m.audio).map(m => m.texto.replace('[Áudio] ', '')).join(' / ');
-    const resumo = s.c.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
-    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: paraComanda(s.c.pedido) } });
+    const a = s.c.altera, qual = a?.numero ? `nº ${a.numero}` : 'anterior';
+    const resumo = (a ? `MUDANÇA DE PEDIDO JÁ CONFIRMADO. Se der tempo, confirme este e cancele o ${qual} no app. Se não der, recuse este: o ${qual} continua. O total era ${Bot.brl(a.total)}${a.pedido.pagamento === 'pix' ? ' no Pix; veja se já foi pago' : ''}.\n\n` : '') + s.c.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
+    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: mudanca(paraComanda(s.c.pedido), a) } });
     s.prazos.fila = Date.now();
   }
 
