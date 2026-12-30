@@ -102,6 +102,31 @@ const testes = {
     await t.meta(audio); await ate(() => t.disse('Pode escrever?'), 'pedido');
     assert(t.claude[0].messages[0].content.startsWith('[Áudio que não deu para entender]'));
   },
+  'avisa uma vez só: retirada quando fica pronta, entrega quando sai': async t => {
+    const aviso = (id, corpo) => t.pc([{ id: 'aviso:' + id, status: 200, corpo: { em: Date.now(), numero: 7, ...corpo } }]);
+    await fechar(t); const p = await t.pega('/bot/pedido'), id = p.corpo.pedidoId;
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }, { id: 'situacao:' + id, status: 200, corpo: { estado: 'confirmado', numero: 7 } }]);
+    await ate(() => t.disse('Pedido confirmado'), 'confirmado'); await espera(300);
+    const antes = t.saiu.length;
+    await aviso(id, { tipo: 'entrega', situacao: 'pronto' }); await aviso(id, { tipo: 'retirada', situacao: 'saiuEntrega' }); await aviso('outro', { tipo: 'entrega', situacao: 'saiuEntrega' });
+    await aviso(id, { tipo: 'entrega', situacao: 'saiuEntrega', em: Date.now() - 3600_000 }); // a loja ficou uma hora sem internet
+    await espera(500); assert.equal(t.saiu.length, antes);
+    await aviso(id, { tipo: 'entrega', situacao: 'saiuEntrega' }); await aviso(id, { tipo: 'entrega', situacao: 'saiuEntrega' });
+    await ate(() => t.disse('Seu pedido nº 7 já saiu para entrega!'), 'saiu'); await espera(500);
+    assert.equal(t.saiu.length, antes + 1); assert.equal(t.saiu.at(-1).to, PARA);
+    const c = await t.conversa(); assert.equal(c.estado, 'cozinha'); assert(c.msgs.at(-1).texto.includes('já saiu'));
+  },
+  'aviso de pronto enquanto o bot pensa: sai o aviso e a resposta, e os dois ficam na conversa': async t => {
+    await fechar(t); const p = await t.pega('/bot/pedido'), id = p.corpo.pedidoId;
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }, { id: 'situacao:' + id, status: 200, corpo: { estado: 'confirmado', numero: 7 } }]);
+    await ate(() => t.disse('Pedido confirmado'), 'confirmado');
+    t.demora = 1200; t.respostas.push(R({ resposta: 'Tem mesa sim!' })); const n = t.claude.length;
+    await t.meta('vocês têm mesa na calçada?'); await ate(() => t.claude.length > n, 'pensando');
+    await t.pc([{ id: 'aviso:' + id, status: 200, corpo: { em: Date.now(), numero: 7, tipo: 'retirada', situacao: 'pronto' } }]);
+    await ate(() => t.disse('Tem mesa sim!'), 'resposta'); await ate(() => t.disse('Seu pedido nº 7 está pronto!'), 'pronto');
+    const m = (await t.conversa()).msgs.map(x => x.texto).slice(-3);
+    assert(m[0].includes('está pronto')); assert(m[1].includes('calçada')); assert(m[2].includes('Tem mesa'));
+  },
   'depois de confirmado: o bot continua, e a mudança substitui o pedido anterior': async t => {
     const confirma = async numero => {
       const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero } }]);
