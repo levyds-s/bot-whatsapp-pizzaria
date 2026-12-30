@@ -48,6 +48,16 @@ globalThis.Bot = (() => {
       p.itens = p.itens.map(i => e(i, x) ? { ...i, nome: simples.nome } : i);
     }
   }
+  // "Com carne" no X-Misto e "sem carne" no Misto só repetem o item. Na observação, mudariam a comanda e o bot perguntaria de novo.
+  function mistoSemRepetir(p) {
+    p.itens = p.itens.map(i => {
+      const n = norm(i?.nome), sobra = n.startsWith('x misto') ? 'com carne' : n.startsWith('misto') ? 'sem carne' : '';
+      return sobra && norm(i.obs) === sobra ? { ...i, obs: '' } : i;
+    });
+  }
+  // Alergia ou restrição: a resposta é sempre esta. O bot nunca diz o que é seguro comer.
+  const ALERGIA = /\b(alerg\w*|intoleran\w*|celiac\w*|gluten|lactose|anafila\w*)\b/;
+  const CUIDADO = 'Como envolve alergia ou restrição alimentar, prefiro que uma pessoa da equipe confirme os ingredientes com você, tá certo?\n\nVou chamar alguém agora. É só um pouquinho.';
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -298,6 +308,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     const ult = turnos.at(-1);
     turnos[turnos.length - 1] = { ...ult, content: ult.content + `\n\n[SISTEMA] Pedido até agora: ${JSON.stringify(c.pedido)}. Comanda já mostrada ao cliente: ${c.mostrada && c.mostrada === marca(c.pedido) ? 'sim' : 'não'}.` };
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
+    const alergia = ALERGIA.test(norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')));
     let r, p = c.pedido, v, erros;
     for (let i = 0; i < 2; i++) {
       r = i ? null : naHora(c, cfg);
@@ -311,7 +322,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (!Array.isArray(p.itens)) p.itens = [];
       // Campo vazio que a IA deixou de fora conta igual ao vazio escrito.
       p.itens = p.itens.map(i => i && typeof i === 'object' ? { nome: '', categoria: '', tamanho: '', segundoSabor: '', borda: '', obs: '', ...i } : i);
-      mistoPeloNome(c, p);
+      mistoPeloNome(c, p); mistoSemRepetir(p);
       v = validar(p, cfg);
       erros = [...v.erros];
       if (typeof r?.resposta !== 'string' || !r.resposta.trim()) erros.push('Campo "resposta" vazio');
@@ -331,6 +342,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (texto) c.msgs.push({ de: 'bot', texto, hora: Date.now() });
       if (fotos.length) c.msgs.push({ de: 'bot', tipo: 'cardapio', fotos, texto: `(foto do cardápio: ${fotos.length < FOTOS.length ? fotos.join(', ') : 'completo'})`, hora: Date.now() });
     };
+    if (alergia) { erros = []; r = { ...r, resposta: CUIDADO, atendente: 'O cliente falou de alergia ou restrição alimentar. Confira os ingredientes com ele.' }; }
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
     // Troco menor que o total é um engano comum do cliente: pergunta de novo em vez de chamar uma pessoa.
     if (!r?.atendente && erros.length === 1 && erros[0].startsWith('Troco para')) {
