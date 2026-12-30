@@ -37,7 +37,7 @@ export async function enviar(env, numeroId, para, m) {
     if (r.ok) { if (m.pix) m.wamid = (await r.json().catch(() => null))?.messages?.[0]?.id; return 'ok'; }
     const e = (await r.json().catch(() => null))?.error;
     console.error('A Meta recusou o envio', r.status, e?.code);
-    if (m.pix) m.erro = e?.code ?? r.status;
+    if (m.pix) { m.erro = e?.code ?? r.status; m.detalhe = String(e?.error_data?.details ?? e?.message ?? '').slice(0, 500); }
     return r.status === 429 || r.status >= 500 ? 'tentar' : 'desistir';
   } catch (e) {
     console.error('Sem resposta da Meta', e.name);

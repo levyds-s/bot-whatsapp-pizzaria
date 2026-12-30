@@ -43,7 +43,7 @@ async function mensagens(req, env, origem) {
   for (const entrada of dados.entry || []) for (const mudanca of entrada.changes || []) {
     const v = mudanca.value || {}, numeroId = v.metadata?.phone_number_id;
     // Dos avisos de entregue e lida, só interessa o que não chegou: o cartão do Pix vai de novo, em texto.
-    for (const a of v.statuses || []) if (a.status === 'failed' && a.recipient_id && atendidos.includes(numeroId)) await env.CONVERSA.getByName(`${numeroId}:${comNove(a.recipient_id)}`).naoChegou({ id: a.id, erro: a.errors?.[0]?.code });
+    for (const a of v.statuses || []) if (a.status === 'failed' && a.recipient_id && atendidos.includes(numeroId)) await env.CONVERSA.getByName(`${numeroId}:${comNove(a.recipient_id)}`).naoChegou({ id: a.id, erro: a.errors?.[0]?.code, detalhe: String(a.errors?.[0]?.error_data?.details ?? '').slice(0, 500) });
     if (!v.messages?.length) continue;
     // Outros números da mesma conta (como o da loja) nunca recebem resposta do bot.
     if (!atendidos.includes(numeroId)) { console.log('Mensagem de um número que o bot não atende'); continue; }

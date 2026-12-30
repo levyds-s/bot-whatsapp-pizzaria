@@ -161,20 +161,20 @@ export class Conversa extends DurableObject {
   }
 
   /** O cartão do Pix não serviu: manda só o código, antes do que ainda falta sair. */
-  #pixEmTexto(texto, erro, primeiro = false) {
+  #pixEmTexto(texto, erro, detalhe = '', primeiro = false) {
     const resto = primeiro ? this.s.saida.splice(0) : [];
     this.#mandar({ texto });
-    this.#nota(`O WhatsApp não aceitou o cartão do Pix (erro ${erro ?? 'desconhecido'}), então mandei o código em texto.`);
+    this.#nota(`O WhatsApp não aceitou o cartão do Pix (erro ${erro ?? 'desconhecido'}), então mandei o código em texto.${detalhe && ` Resposta da Meta: ${detalhe}`}`);
     this.s.saida.push(...resto);
   }
 
   /** A Meta aceitou a mensagem e avisou depois que ela não chegou. Só importa para o cartão do Pix. */
-  async naoChegou({ id, erro }) {
+  async naoChegou({ id, erro, detalhe }) {
     const s = this.s, cartao = s?.cartoes?.find(x => x.id === id);
     if (!cartao) return;
     s.cartoes = s.cartoes.filter(x => x !== cartao);
     console.error('O cartão do Pix não chegou', erro);
-    this.#pixEmTexto(cartao.texto, erro);
+    this.#pixEmTexto(cartao.texto, erro, detalhe);
     await this.#salvar();
   }
 
@@ -182,7 +182,7 @@ export class Conversa extends DurableObject {
   async #pixDeTeste() {
     await this.#atualizarCardapio();
     const m = Bot.mensagemPix(1, casa(this.env, '', this.app));
-    if (!m) return this.#nota('A chave Pix está vazia ou em um formato que não reconheci. Confira no app, na aba Responder.');
+    if (!m) return this.#nota('A chave Pix está vazia ou em um formato que não reconheci. Confira no app, na aba Confirmar pedidos, em Informações da casa.');
     this.#mandar({ texto: m.texto, pix: { ...m.pix, ref: crypto.randomUUID(), teste: true } });
     this.#nota('Cobrança de teste de R$ 0,01. Cole no app do banco e confira o nome e o valor. Não precisa pagar.');
   }
@@ -266,7 +266,7 @@ export class Conversa extends DurableObject {
       if (this.s !== s) return; // encerrada pelo app no meio do envio
       s.saida.shift();
       if (m.wamid) s.cartoes = [...(s.cartoes ?? []), { id: m.wamid, texto: m.texto }].slice(-5);
-      if (m.pix && r !== 'ok') this.#pixEmTexto(m.texto, m.erro, true);
+      if (m.pix && r !== 'ok') this.#pixEmTexto(m.texto, m.erro, m.detalhe, true);
       const fala = m.ref && s.c.msgs.find(x => x.id === m.ref);
       if (fala) fala.envio = r === 'ok' ? 'enviada' : 'falhou';
       await this.ctx.storage.put('s', this.s); // o que já saiu não se repete

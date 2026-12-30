@@ -31,7 +31,7 @@ async function montar(vars = {}) {
       if (m.status === 'read') { if (t.lida) await espera(t.lida); t.lidaEm = Date.now(); return Response.json({ success: true }); }
       if (t.metaRecusa) return Response.json({ error: { code: 131047 } }, { status: 400 });
       if (t.metaFalha-- > 0) return Response.json({ error: { code: 1 } }, { status: 500 });
-      if (t.pixRecusa && m.interactive) return Response.json({ error: { code: 131009 } }, { status: 400 });
+      if (t.pixRecusa && m.interactive) return Response.json({ error: { code: 131009, error_data: { details: 'campo x' } } }, { status: 400 });
       t.saiu.push(m); return Response.json({ messages: [{ id: 'wamid.' + t.saiu.length }] });
     },
   }, { name: 'ia', modules: true, compatibilityDate: '2026-12-01', script: `import { WorkerEntrypoint } from 'cloudflare:workers';
@@ -212,7 +212,7 @@ const testes = {
   }],
   'cobrança Pix: se a Meta recusa o cartão, o código vai em texto, uma vez': [{ CHAVE_PIX: 'loja@exemplo.com' }, async t => {
     const codigos = () => t.saiu.filter(m => m.text?.body.startsWith('000201')), cartoes = () => t.saiu.filter(m => m.interactive);
-    t.pixRecusa = true; await t.meta('#pix'); await ate(() => t.disse('Cobrança de teste'), 'nota'); assert.equal(codigos().length, 1); assert(codigos()[0].text.body.includes('54040.01')); assert(t.disse('erro 131009'));
+    t.pixRecusa = true; await t.meta('#pix'); await ate(() => t.disse('Cobrança de teste'), 'nota'); assert.equal(codigos().length, 1); assert(codigos()[0].text.body.includes('54040.01')); assert(t.disse('erro 131009')); assert(t.disse('Resposta da Meta: campo x'));
     // Aceita na hora, mas avisa depois que não chegou.
     t.pixRecusa = false; await t.meta('#pix'); await ate(() => cartoes().length, 'cartão'); await espera(200); assert.equal(codigos().length, 1);
     const id = 'wamid.' + (t.saiu.indexOf(cartoes()[0]) + 1), corpo = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: NUM }, statuses: [{ id, status: 'failed', recipient_id: FONE, errors: [{ code: 2040 }] }] } }] }] });
