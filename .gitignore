@@ -5,3 +5,9 @@ node_modules/
 chave-ia.txt
 ultimas-regras.json
 ponte.log
+
+android/.gradle/
+android/**/build/
+android/local.properties
+*.keystore
+*.jks

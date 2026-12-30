@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' }
+
+// A chave que assina fica fora do repositório. Sem a mesma chave, o Android não aceita atualizar o app.
+def chave = System.getenv('CONVERSAS_CHAVE')
+
+android {
+    namespace 'br.com.crislanne.conversas'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'br.com.crislanne.conversas'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+        buildConfigField 'String', 'ENDERECO', '"https://bot-whatsapp-pizzaria.levyholandads-010.workers.dev/conversas/"'
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        if (chave) release {
+            storeFile file(chave)
+            storePassword System.getenv('CONVERSAS_CHAVE_SENHA')
+            keyAlias 'conversas'
+            keyPassword System.getenv('CONVERSAS_CHAVE_SENHA')
+        }
+    }
+    buildTypes {
+        release { if (chave) signingConfig signingConfigs.release }
+        debug {
+            applicationIdSuffix '.teste'
+            // O emulador vê o "wrangler dev" deste computador em 10.0.2.2.
+            buildConfigField 'String', 'ENDERECO', '"http://10.0.2.2:8799/conversas/"'
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies { implementation 'androidx.core:core:1.13.1' }
