@@ -90,4 +90,12 @@ await t('resposta só com o que mudou: junta ao pedido e monta o resumo',async()
   assert.equal(c.pedido.itens.length,1);assert(c.resumo.includes('Mista'));assert(c.resumo.includes('antes era 1x Pizza Calabresa'));
   await responder(c,{},fila(curta({},{clienteConfirmou:true})));assert.equal(c.estado,'conferir')});
 await t('frase cortada antes da comanda',async()=>{const c=conv('quero');await responder(c,{},fila(R({resposta:'Anotei! O total ficou em [[COMANDA]]. Vai ser no Pix?'})));const x=c.msgs.at(-1).texto;assert(!/total ficou/i.test(x));assert(!/\n\.|^\./m.test(x));assert(x.includes('Vai ser no Pix?'))});
+await t('adicional na observação é corrigido; sim não muda a comanda; cartão mostra de novo',async()=>{
+  const c=conv('x-egg com bacon a mais');const f=fila(R({pedido:P({itens:[{nome:'X-Egg',qtd:1,obs:'bacon a mais'}]})}),R({pedido:P({itens:[{nome:'X-Egg',qtd:1},{nome:'Bacon',categoria:'Adicionais',qtd:1}]})}));
+  await responder(c,{},f);assert.equal(f.n,2);assert.equal(c.estado,'bot');assert(c.msgs.at(-1).texto.includes('Bacon'));
+  c.msgs.push({de:'cliente',texto:'sim'});const g=fila(R({resposta:'Ok',pedido:P({itens:[{nome:'X-Egg',qtd:1,obs:'com bacon'},{nome:'Bacon',categoria:'Adicionais',qtd:1}]}),clienteConfirmou:true}));
+  await responder(c,{},g);assert.equal(c.estado,'conferir');assert.equal(c.pedido.itens[0].obs??'','');
+  const d=conv('quero'),k={cartao:'1,00'};await responder(d,k,fila(R()));d.msgs.push({de:'cliente',texto:'melhor no cartão'});await responder(d,k,fila(R({pedido:P({pagamento:'credito'}),clienteConfirmou:true})));
+  assert.equal(d.estado,'bot');assert(d.msgs.at(-1).texto.includes('Seu pedido'));
+  const e=conv('desconto?');await responder(e,{},fila(R({resposta:'Vou ver isso.',atendente:'desconto'})));assert(e.msgs.at(-1).texto.includes('equipe'))});
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');
