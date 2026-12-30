@@ -151,7 +151,7 @@ export class Fila extends DurableObject {
       saem.push({ id: 'cardapio', metodo: 'GET', caminho: '/bot/cardapio' });
     }
     for (const [k, t] of await st.list({ prefix: 't:' })) {
-      if (t.tipo === 'cliente' && agora - t.em > VALIDADE_CONSULTA) { await st.delete(k); continue; }
+      if (['cliente', 'consulta'].includes(t.tipo) && agora - t.em > VALIDADE_CONSULTA) { await st.delete(k); continue; }
       if (t.tipo === 'decisao' && agora - t.em > VALIDADE_DECISAO) { await st.delete(k); continue; } // a situação do pedido diz o que valeu
       if (agora - (this.entregues.get(t.id) ?? 0) < REENTREGA || saem.length >= 20) continue;
       this.entregues.set(t.id, agora);
