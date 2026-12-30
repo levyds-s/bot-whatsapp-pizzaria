@@ -177,6 +177,9 @@ export class Conversa extends DurableObject {
         c.estado = 'atendente'; c.motivo = 'Um atendente assumiu a conversa.';
       }
     } else if (tipo === 'devolver') {
+      // Sem a IA, o bot devolveria a conversa na próxima mensagem, e o cliente leria de novo que vai chamar alguém.
+      if (this.env.IA_KEY && !(await this.env.IA.getByName('loja').ligada())) return nao('A IA do bot está desligada no computador da loja. Ligue ela para devolver a conversa.');
+      if (this.s !== s || c !== s.c) return nao('A conversa mudou agora. Tente de novo.');
       if (humano) {
         c.motivo = '';
         if (s.fechado === 'confirmado' && c.confirmado) c.estado = 'cozinha'; // volta a atender sabendo do pedido
@@ -188,6 +191,12 @@ export class Conversa extends DurableObject {
         } else if (s.enviado && s.enviado === JSON.stringify(c.pedido) && !s.recusadoPelaComanda) c.estado = 'conferir'; // ainda espera a equipe
         else { c.estado = 'bot'; c.mostrada = ''; s.enviado = ''; }
         s.recusadoPelaComanda = false; s.falhas = 0; s.vez++;
+        // A IA tinha caído: o cliente ainda espera a resposta do bot, e não só o aviso de que ia chamar alguém.
+        if (s.semIa && c.msgs.at(-1)?.texto === CHAMAR) {
+          const aviso = c.msgs.pop();
+          c.msgs.splice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1, 0, aviso);
+        }
+        s.semIa = false;
         if (c.msgs.at(-1)?.de === 'cliente') s.prazos.responder = Date.now();
       }
     } else if (tipo === 'confirmar' || tipo === 'recusar') {
@@ -494,6 +503,7 @@ export class Conversa extends DurableObject {
       if (velha()) return;
       console.error('O bot não conseguiu responder:', e.status ?? '', e.name, local ? e.message : e.error?.error?.type ?? '');
       if (!erroFixo(e) && ++s.falhas < 3) { s.prazos.responder = Date.now() + 4000 * s.falhas; return; }
+      s.semIa = true;
       return this.#pessoa(local ? (e.message.includes(DESLIGADA) ? `${DESLIGADA}.` : 'A IA local não respondeu.') : `O Claude não respondeu (${e.status ?? e.name}).`, CHAMAR);
     }
     const falta = s.soltar - Date.now(), { signal } = this.abortar;

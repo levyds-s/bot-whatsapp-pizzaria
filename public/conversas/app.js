@@ -380,7 +380,11 @@ function desenharResposta(c, agora) {
   const r = rascunhos.get(c.nome);
   if (r?.id && !ocupado && c.msgs.some(m => m.id === r.id)) { rascunhos.delete(c.nome); campo.value = ''; falhar(''); ajustar(); }
   $('#encerrada').hidden = !!agora;
-  $('#responder').hidden = $('#devolver').hidden = !(agora && humano(agora));
+  $('#responder').hidden = !(agora && humano(agora));
+  // Com o pedido na cozinha, o bot já está atendendo: não há o que devolver, e escrever assume a conversa.
+  const comBot = agora?.estado === 'cozinha';
+  $('#devolver').hidden = !(agora && humano(agora)) || comBot;
+  campo.placeholder = comBot ? 'assumir e responder' : 'responder o cliente';
   $('#assumir').hidden = !agora || humano(agora);
 }
 
@@ -502,6 +506,18 @@ async function apagarTudo() {
   }
   b.disabled = false;
 }
+// Versão nova no servidor: carrega sozinha, sem atrapalhar quem está escrevendo, ouvindo ou decidindo.
+let versao = '';
+async function atualizar(voltou) {
+  try {
+    const nova = (await Promise.all(['app.js', 'app.css', './'].map(async f => { const r = await fetch(f, { method: 'HEAD', cache: 'no-cache' }); return r.ok && r.headers.get('etag') || Promise.reject(); }))).join();
+    versao ||= nova;
+    const livre = !ocupado && !caixa.open && !(tocando && !tocando.paused) && !$('#senha').value && ![...rascunhos.values()].some(r => r.texto.trim());
+    if (nova !== versao && livre && (voltou || !aberta)) location.reload();
+  } catch {} // sem conexão: tenta na próxima
+}
+atualizar(); setInterval(() => { if (!document.hidden) atualizar(); }, 5 * 60_000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(relogio); else if (dentro || $('#entrar').hidden) buscar(); });
 addEventListener('online', () => { if ($('#entrar').hidden) buscar(); });
 

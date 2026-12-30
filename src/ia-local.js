@@ -33,6 +33,9 @@ export class Ia extends DurableObject {
     });
   }
 
+  /** O computador com a IA está conectado? */
+  async ligada() { return this.ctx.getWebSockets().some(w => w.readyState === 1); }
+
   /** Já há pergunta esperando resposta? */
   async ocupada() { return this.esperando.size > 0; }
 
