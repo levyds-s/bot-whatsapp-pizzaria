@@ -33,6 +33,7 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 | `APP_SECRET` | Chave secreta do app da Meta. Sem ela, todas as mensagens são recusadas |
 | `WA_TOKEN` | Token de acesso da Meta |
 | `ANTHROPIC_API_KEY` | Chave da API do Claude. Sem ela, no modo de teste, o bot só responde "Recebi: ..." |
+| `IA_KEY` | Conteúdo de `chave-ia.txt`, criado pela ponte da IA local. Com ela, o bot usa a IA do computador da loja, e não o Claude |
 | `COMANDA_KEY` | Chave copiada em Ajustes do app da comanda. Sem ela, o pedido não sai do bot |
 
 ## Ajustes
@@ -40,6 +41,10 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
 
 Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa, `#pedido` manda um pedido falso à comanda sem usar a IA (só precisa de `COMANDA_KEY`) e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
+
+## IA local (sem custo)
+
+`local/ponte.mjs` roda no computador com a placa de vídeo, ao lado do llama.cpp, e liga para `/ia` do bot (`src/ia-local.js`). Nenhuma porta é aberta no computador. Se ele estiver desligado, o bot tenta por uns segundos e chama uma pessoa. `local/roteiro.mjs` faz os pedidos de teste direto no modelo. Os exemplos das conversas ficam só no computador, fora deste repositório.
 
 ## Testes
 

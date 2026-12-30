@@ -13,7 +13,7 @@ async function montar(vars = {}) {
   t.mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: 'bot', modules: [{ type: 'ESModule', path: 'worker.js', contents: fs.readFileSync('.teste/worker.js', 'utf8') }],
     compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'],
-    durableObjects: { CONVERSA: { className: 'Conversa', useSQLite: true }, FILA: { className: 'Fila', useSQLite: true } },
+    durableObjects: { CONVERSA: { className: 'Conversa', useSQLite: true }, FILA: { className: 'Fila', useSQLite: true }, IA: { className: 'Ia', useSQLite: true } },
     serviceBindings: { AI: { name: 'ia', entrypoint: 'IA' } },
     bindings: { APP_SECRET: 's', VERIFY_TOKEN: 'v', WA_TOKEN: 'w', NUMEROS: NUM, MODO_TESTE: 'sim', ANTHROPIC_API_KEY: 'k', COMANDA_KEY: 'c', JUNTAR_MS: '250', AVISAR_MS: '900', ...vars },
     outboundService: async req => {
@@ -217,7 +217,22 @@ const testes = {
     t.respostas.push(R({ resposta: 'Oi', pedido: pedido({ itens: [] }) })); await t.meta('#pedido'); await ate(() => t.disse('Oi'), 'resposta');
     assert(!(await t.pc()).some(x => x.metodo === 'POST'));
   }],
-  'sem a chave do Claude, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
+  'IA local: só com a chave, responde pelo computador e não usa o Claude': [{ IA_KEY: 'i' }, async t => {
+    const ligar = chave => t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer ' + chave } });
+    assert.equal((await ligar('x')).status, 401);
+    const ws = (await ligar('i')).webSocket, perguntas = []; ws.accept();
+    ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); perguntas.push(p); ws.send(JSON.stringify({ id: p.id, texto: JSON.stringify(R({ clienteConfirmou: perguntas.length > 1 })) })); });
+    await t.meta('uma calabresa G'); await ate(() => t.disse('Total: R$ 32,00'), 'comanda');
+    assert(perguntas[0].fixas.includes('CARDÁPIO')); assert(perguntas[0].agora.includes('Está aberto')); assert.equal(perguntas[0].mensagens.at(-1).role, 'user'); assert(perguntas[0].formato.properties.pedido);
+    await t.meta('sim'); assert((await t.pega('/bot/pedido')).corpo.total === 3200);
+    assert.equal(t.claude.length, 0);
+    ws.close();
+  }],
+  'IA local desligada: tenta de novo e chama uma pessoa': [{ IA_KEY: 'i' }, async t => {
+    await t.meta('oi'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000);
+    assert.equal((await t.conversa()).motivo, 'A IA local está desligada.'); assert.equal(t.claude.length, 0);
+  }],
+  'sem IA nenhuma, devolve o que entendeu': [{ ANTHROPIC_API_KEY: '' }, async t => { await t.meta(audio); await ate(() => t.disse('Recebi: [Áudio] quero uma calabresa'), 'eco'); assert.equal(t.claude.length, 0); }],
   'sem a comanda ligada, o teste vai até o fim': [{ COMANDA_KEY: '' }, async t => { await fechar(t); await ate(() => t.disse('pedido anotado'), 'anotado'); await ate(() => t.disse('comanda ainda não está ligada'), 'nota'); }],
 };
 const rodar = async ([nome, x]) => {

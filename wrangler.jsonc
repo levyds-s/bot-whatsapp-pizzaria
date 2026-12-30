@@ -21,11 +21,13 @@
   "durable_objects": {
     "bindings": [
       { "name": "CONVERSA", "class_name": "Conversa" },
-      { "name": "FILA", "class_name": "Fila" }
+      { "name": "FILA", "class_name": "Fila" },
+      { "name": "IA", "class_name": "Ia" }
     ]
   },
   "exports": {
     "Conversa": { "type": "durable-object", "storage": "sqlite" },
-    "Fila": { "type": "durable-object", "storage": "sqlite" }
+    "Fila": { "type": "durable-object", "storage": "sqlite" },
+    "Ia": { "type": "durable-object", "storage": "sqlite" }
   }
 }
