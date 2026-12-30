@@ -11,6 +11,8 @@ const exemplos = arg('exemplos') ? fs.readFileSync(arg('exemplos'), 'utf8').trim
 const arquivo = arg('chave', 'chave-ia.txt');
 if (!fs.existsSync(arquivo)) fs.writeFileSync(arquivo, crypto.randomBytes(32).toString('hex'));
 const chave = fs.readFileSync(arquivo, 'utf8').trim();
+// Endereço do conector que a página de ensaio do Claude usa. É secreto como a chave.
+fs.writeFileSync('link-do-conector.txt', `${bot}/mcp/${crypto.createHash('sha256').update('conector:' + chave).digest('hex')}`);
 const hora = () => new Date().toLocaleTimeString('pt-BR');
 
 let vez = Promise.resolve(), espera = 1000; // uma pergunta por vez na placa de vídeo

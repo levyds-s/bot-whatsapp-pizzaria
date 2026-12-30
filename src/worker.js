@@ -2,6 +2,7 @@
 import { mesmoTexto, assinaturaOk } from './seguranca.js';
 import { comNove, baixar } from './whatsapp.js';
 import { lerCasa } from './casa.js';
+import { conector } from './conector.js';
 export { Conversa } from './conversa.js';
 export { Fila } from './fila.js';
 export { Ia } from './ia-local.js';
@@ -60,6 +61,9 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === '/comanda/tarefas') return req.method === 'POST' ? comanda(req, env) : new Response('', { status: 405 });
     if (url.pathname === '/comanda/midia') return req.method === 'GET' ? midia(req, env, url) : new Response('', { status: 405 });
+    // Conector do Claude, para a página de ensaio.
+    if (url.pathname.startsWith('/mcp/')) return conector(req, env, url.pathname.slice(5));
+    if (url.pathname.startsWith('/.well-known/')) return new Response('', { status: 404 }); // o conector não tem login
     // O computador da loja liga aqui para responder com a IA local.
     if (url.pathname === '/ia') {
       const chave = (req.headers.get('authorization') || '').replace(/^Bearer /, '');

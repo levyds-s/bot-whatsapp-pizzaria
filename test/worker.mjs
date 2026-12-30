@@ -226,6 +226,17 @@ const testes = {
     assert(perguntas[0].fixas.includes('CARDÁPIO')); assert(perguntas[0].agora.includes('Está aberto')); assert.equal(perguntas[0].mensagens.at(-1).role, 'user'); assert(perguntas[0].formato.properties.pedido);
     await t.meta('sim'); assert((await t.pega('/bot/pedido')).corpo.total === 3200);
     assert.equal(t.claude.length, 0);
+    // Conector do Claude: mesma IA, com a senha no endereço.
+    const mcp = async (corpo, senha = crypto.createHash('sha256').update('conector:i').digest('hex')) => t.mf.dispatchFetch('https://bot.test/mcp/' + senha, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...corpo }) });
+    assert.equal((await mcp({ method: 'tools/list' }, 'x')).status, 404);
+    assert.equal((await t.mf.dispatchFetch('https://bot.test/.well-known/oauth-protected-resource')).status, 404);
+    assert.equal((await (await mcp({ method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()).result.protocolVersion, '2025-06-18');
+    assert.equal((await mcp({ method: 'notifications/initialized', id: undefined })).status, 202);
+    const { name } = (await (await mcp({ method: 'tools/list' })).json()).result.tools[0];
+    const chamar = async a => (await (await mcp({ method: 'tools/call', params: { name, arguments: a } })).json()).result;
+    const certo = await chamar({ cfg: { dia: 'sexta-feira', hora: '20:00' }, turnos: [{ role: 'user', content: 'regras' }, { role: 'user', content: 'uma calabresa' }] });
+    assert(!certo.isError); assert.equal(JSON.parse(certo.content[0].text).pedido.itens[0].nome, 'Calabresa');
+    assert((await chamar({ cfg: {}, turnos: 'x' })).isError);
     ws.close();
   }],
   'IA local desligada: tenta de novo e chama uma pessoa': [{ IA_KEY: 'i' }, async t => {
