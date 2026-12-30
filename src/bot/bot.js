@@ -139,7 +139,8 @@ globalThis.Bot = (() => {
     const sobra = f => { const n = norm(f);
       if (/\bmais alguma coisa\b|\balgo mais\b/.test(n) && f.includes('?')) return true;
       return /\b(?:confere|confira|conferir|confirm\w*|tudo certo|certinho|posso (?:anotar|fechar|mandar))\b|^(?:es)?ta certo$|\bendereco\b.*\bta certo$/.test(n) && (f.includes('?') || /^(?:confere|confira|deixa eu|vou|so (?:me |para |pra |falta |preciso )?)/.test(n)); };
-    const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !sobra(f)).join(' ')).join('\n')).join('').replace(/\n{3,}/g, '\n\n').trim();
+    const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !sobra(f)).join(' ')).join('\n')).join('')
+      .replace(/,\s*(?:t[áa]|est[áa]) (?:certo|bom|ok)\s*\?/gi, '.').replace(/^[^\p{L}\p{N}[]+\n/u, '').replace(/\n{3,}/g, '\n\n').trim(); // "..., tá certo? Tudo certo?" e emoji sozinho no começo
     const pergunta = limpo.split(/(?<=[.!?])\s+|\n+|\]\]/).some(f => f.includes('?') && !SO_JEITO.test(norm(f)));
     return pergunta ? limpo : limpo.replace(PAGAR_LA.slice(PAGAR_LA.indexOf('?') + 2), '').trim() + '\n\n' + (p.pagamento || p.tipo !== 'retirada' ? 'Tudo certo?' : PAGAR_LA);
   }
@@ -219,9 +220,11 @@ globalThis.Bot = (() => {
     const ruim = f => {
       const n = norm(f);
       if (pago && f.includes('?') && /\b(pix|cartao|credito|debito|dinheiro|pagamento|pagar|troco)\b/.test(n) && !/\b(comprovante|chave)\b/.test(n)) return true;
+      // "Ah, vai buscar sim?": repete o que o cliente acabou de dizer.
+      if (f.includes('?') && p.tipo === 'retirada' && p.cliente && /^(?:ah |entao |certo |vai |voce )*(?:vai |vem )(?:buscar|retirar|pegar)(?: (?:sim|mesmo|entao|aqui|na pizzaria|o pedido|ne))*$/.test(n)) return true;
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
       if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
-      return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
+      return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|passei|passando|passar|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
     };
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
     return limpo.replace(/\[\[[^\]]*\]\]/g, '').trim() ? limpo : texto.trim();
@@ -611,6 +614,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       texto = semEndereco(texto, v, p);
       if (v.completo && !p.pagamento && !jaVista && /\[\[COMANDA\]\](?![\s\S]*\?)/.test(texto)) texto += '\n\n' + PAGAR_LA;
     }
+    if (duvida) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(f.includes('?') && /\b(?:pode|posso|podemos) (?:seguir|continuar|fechar)\b|\bbom assim\b|\bquer mudar\b/.test(norm(f)))).join(' ')).join('\n').trim() || texto; // o lembrete já pergunta
     // Pergunta não repete a comanda que ele acabou de ver, nem pede de novo a confirmação já lembrada.
     if (duvida && !/\b(?:pedido|resumo|comanda|total|ficou|quanto (?:deu|da|fica))\b/.test(novas)) {
       const resto = texto.replace(/\[\[COMANDA\]\]/g, '\n\n').split(/\n+|(?<=[.!?])\s+/).filter(f => norm(f) && !(f.includes('?') && CONFIRMA.test(norm(f)))).join(' ').trim();
