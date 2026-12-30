@@ -13,10 +13,16 @@ const arquivo = arg('chave', 'chave-ia.txt');
 if (!fs.existsSync(arquivo)) fs.writeFileSync(arquivo, crypto.randomBytes(32).toString('hex'));
 const chave = fs.readFileSync(arquivo, 'utf8').trim();
 const hora = () => new Date().toLocaleTimeString('pt-BR');
+/** Mostra na janela e guarda em ponte.log. Nada da conversa vai para lá. */
+function registrar(...l) {
+  console.log(hora(), ...l);
+  try { fs.appendFileSync('ponte.log', [new Date().toLocaleDateString('pt-BR'), hora(), ...l].join(' ') + '\n'); } catch {}
+}
 
-const vagas = Number(arg('paralelo', 1)), fila = criarFila(vagas); // quantas perguntas por vez na placa de vídeo
+const vagas = Number(arg('paralelo', 1)), fila = criarFila(vagas, aquecerVaga); // quantas perguntas por vez na placa de vídeo
 
 // Aquecer: a primeira pergunta de cada vaga lê as regras inteiras (uns 12 s). Fazemos isso ao ligar, com as últimas regras recebidas.
+// Depois de cada resposta a vaga relê as regras (0,4 s), porque uma conversa longa faz o servidor esquecer essa parte.
 // O arquivo só tem as regras da casa: nada de conversa nem de cliente.
 const REGRAS = 'ultimas-regras.json';
 let regras = fs.existsSync(REGRAS) ? fs.readFileSync(REGRAS, 'utf8') : '';
@@ -24,15 +30,19 @@ function lembrar({ fixas, formato }) {
   const novas = JSON.stringify({ fixas, formato });
   if (novas !== regras) fs.writeFileSync(REGRAS, regras = novas);
 }
+async function aquecerVaga(vaga) {
+  if (!regras) return;
+  const p = { ...JSON.parse(regras), agora: '', mensagens: [{ role: 'user', content: 'oi' }] };
+  await chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, maximo: 1, vaga, signal: AbortSignal.timeout(80_000) });
+}
 async function aquecer() {
   if (!regras) return;
   for (let i = 0; i < 90; i++) { // o servidor da IA pode ainda estar abrindo
     if (await fetch(url + '/health').then(r => r.ok, () => false)) break;
     await new Promise(ok => setTimeout(ok, 2000));
   }
-  const p = { ...JSON.parse(regras), agora: '', mensagens: [{ role: 'user', content: 'oi' }] };
-  await Promise.all(Array.from({ length: vagas }, () => fila(() => chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, maximo: 1, signal: AbortSignal.timeout(80_000) }))));
-  console.log(hora(), 'IA aquecida.');
+  await Promise.all(Array.from({ length: vagas }, () => fila(aquecerVaga)));
+  registrar('IA aquecida.');
 }
 const DESISTE = 90_000; // o mesmo tempo que o bot espera (src/ia-local.js)
 let espera = 1000;
@@ -40,7 +50,7 @@ function ligar() {
   const ws = new WebSocket(bot.replace(/^http/, 'ws') + '/ia', { headers: { authorization: 'Bearer ' + chave } });
   let pulso, vivo = true;
   ws.onopen = () => {
-    espera = 1000; console.log(hora(), 'Ligado ao bot do WhatsApp.');
+    espera = 1000; registrar('Ligado ao bot do WhatsApp.');
     pulso = setInterval(() => { if (!vivo) return ws.close(); vivo = false; ws.send('ping'); }, 30_000);
   };
   ws.onmessage = ({ data }) => {
@@ -48,23 +58,23 @@ function ligar() {
     if (data === 'pong') return;
     const p = JSON.parse(data), chegou = Date.now();
     lembrar(p);
-    fila(async () => {
+    fila(async vaga => {
       if (ws.readyState !== 1 || Date.now() - chegou > DESISTE) return; // o bot já desistiu desta
       const t0 = Date.now();
       let r;
-      try { r = { texto: await chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, signal: AbortSignal.timeout(80_000) }) }; }
+      try { r = { texto: await chamarModelo(p, { url, modelo: arg('modelo', ''), exemplos, vaga, signal: AbortSignal.timeout(80_000) }) }; }
       catch (e) { r = { erro: e.message }; }
-      console.log(hora(), r.erro ? 'Falhou: ' + r.erro : `Respondeu em ${((Date.now() - t0) / 1000).toFixed(1)} s`); // nada da conversa aparece aqui
+      registrar(r.erro ? 'Falhou: ' + r.erro : `Respondeu em ${((Date.now() - t0) / 1000).toFixed(1)} s`); // nada da conversa aparece aqui
       if (ws.readyState === 1) ws.send(JSON.stringify({ id: p.id, ms: Date.now() - chegou, ...r }));
     });
   };
   ws.onerror = () => {};
   ws.onclose = e => {
     clearInterval(pulso);
-    if (e.code === 4000) { console.log(hora(), 'Outro computador assumiu a IA do bot. Fechando.'); process.exit(0); }
-    console.log(hora(), `Sem ligação com o bot. Tento de novo em ${espera / 1000} s. (Se nunca ligou, confira o segredo IA_KEY.)`);
+    if (e.code === 4000) { registrar('Outro computador assumiu a IA do bot. Fechando.'); process.exit(0); }
+    registrar(`Sem ligação com o bot. Tento de novo em ${espera / 1000} s. (Se nunca ligou, confira o segredo IA_KEY.)`);
     setTimeout(ligar, espera); espera = Math.min(espera * 2, 60_000);
   };
 }
-aquecer().catch(e => console.log(hora(), 'Não aqueceu a IA:', e.message));
+aquecer().catch(e => registrar('Não aqueceu a IA:', e.message));
 ligar();
