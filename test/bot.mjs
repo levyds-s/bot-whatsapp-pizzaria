@@ -184,6 +184,12 @@ await t('mudança em pedido confirmado: a equipe confere, sem prometer, e o Pix 
   const h=pronto();await diz(h,'cancela um bauru',{pedido:P({...E,itens:b(1)})});assert.equal(h.estado,'conferir');
   const i=pronto();await diz(i,'coloquei o endereço errado, é rua 9 130',{pedido:P({...E,endereco:'Rua 9, 130',itens:b(2)})});assert.equal(i.estado,'conferir')});
 }
+await t('situação do pedido vem da comanda',async()=>{
+  const ped=(situacao,min=10,o={})=>({numero:7,tipo:'entrega',situacao,criado:Date.now()-min*6e4,...o}),vai=async(f,lista,estado='bot')=>{const c=conv(f);c.estado=estado;c.confirmado=Date.now();assert(Bot.querSituacao(c),f);c.situacao=lista;const q=fila();await responder(c,{},q);assert.equal(q.n,0);return[c.msgs.at(-1).texto,c.estado]};
+  for(const [f,l,y,e] of [['já saiu?',[ped('preparando')],'sendo preparado','bot'],['cadê meu pedido?',[ped('saiuEntrega',50)],'já saiu para entrega','bot'],['meu pedido já tá pronto?',[ped('pronto',20,{tipo:'retirada'})],'pode vir buscar','bot'],['cadê meu pedido?',[ped('aberto')],'com a equipe','bot'],
+    ['cadê meu pedido?',[ped('preparando',75)],'Desculpa a demora','atendente'],['cadê meu pedido?',[ped('finalizado')],'já entregue','atendente'],['cadê meu pedido?',[ped('cancelado')],'cancelado','atendente'],['cadê meu pedido?',[],'Não achei','atendente'],['cadê meu pedido?',[ped('preparando',10,{numero:9}),ped('saiuEntrega',40),ped('cancelado')],'O pedido nº 7 já saiu','bot']]){const [x,z]=await vai(f,l);assert(x.includes(y),x);assert.equal(z,e,x)}
+  assert.equal((await vai('demora muito?',[ped('preparando')],'cozinha'))[1],'cozinha');
+  for(const f of ['quero uma calabresa G, demora?','demora quanto a entrega?','oi','meu pedido veio errado','quero cancelar meu pedido'])assert(!Bot.querSituacao(conv(f)),f)});
 await t('a comanda não pede para conferir duas vezes',async()=>{
   const e=conv('x');await responder(e,{},fila(R({resposta:'Confirma o pedido?'})));assert(e.msgs.at(-1).texto.includes('Total:')&&e.msgs.at(-1).texto.match(/\?/g).length===1);
   const c=conv('x');await responder(c,{},fila(R({resposta:'Confere se o pedido tá certinho?\n\n[[COMANDA]]\n\nTudo certo?'})));assert.equal(c.msgs.at(-1).texto.match(/\?/g).length,1);assert(!c.msgs.at(-1).texto.includes('Confere'));

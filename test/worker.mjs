@@ -122,6 +122,17 @@ const testes = {
     t.respostas.push(R({ pedido: pedido() })); await t.meta('quero fazer outro pedido: uma calabresa G'); await ate(async () => (await t.conversa()).estado === 'bot', 'outro pedido');
     assert.equal((await t.conversa()).pedidoId, '');
   },
+  'situação do pedido: consulta a comanda pelo telefone de quem pergunta': async t => {
+    await t.pc(); const antes = t.claude.length;
+    await t.meta('já saiu meu pedido?'); let q = await t.pega('/bot/situacao');
+    assert.equal(q.caminho, '/bot/situacao?telefone=' + PARA); assert.equal(t.saiu.length, 0);
+    await t.pc([{ id: q.id, status: 200, corpo: { ok: true, pedidos: [{ numero: 7, tipo: 'entrega', situacao: 'saiuEntrega', criado: Date.now() - 600000 }] } }]);
+    await ate(() => t.disse('já saiu para entrega'), 'situação'); assert.equal(t.claude.length, antes); assert.equal((await t.conversa()).estado, 'bot');
+    // App antigo, sem esse endereço: responde como antes.
+    t.respostas.push(R({ resposta: 'Vou chamar alguém da equipe.', atendente: 'pergunta do pedido', pedido: pedido({ itens: [] }) }));
+    await t.meta('cadê meu pedido?'); q = await t.pega('/bot/situacao'); await t.pc([{ id: q.id, status: 404, corpo: { ok: false } }]);
+    await ate(() => t.disse('Vou chamar alguém'), 'sem situação');
+  },
   'pedido: só confirma ao cliente depois da comanda, e avisa quando a equipe confirma': async t => {
     await fechar(t);
     const p = await t.pega('/bot/pedido');

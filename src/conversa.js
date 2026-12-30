@@ -10,6 +10,7 @@ import { criarPerguntarLocal, DESLIGADA } from './ia-local.js';
 const NOVA_APOS = 6 * 3600_000;     // sem mensagens por 6 h, começa outra conversa
 const APAGAR_APOS = 24 * 3600_000;  // a conversa sai daqui depois de 1 dia e fica só no histórico (historico.js)
 const ESPERAR_DECISAO = 40_000;    // confirmar ou recusar pelo app Conversas; menos que VALIDADE_DECISAO (fila.js)
+const ESPERAR_SITUACAO = 12_000;    // a comanda busca a pergunta na hora, ou em até 5 s sem o aviso
 const DESISTIR_APOS = 60 * 60_000;
 const MAX_MENSAGENS = 120;
 const FOTO = { pizzas: 5, paes: 2, pasteis: 3, sanduiches: 6, bebidas: 4 };
@@ -260,7 +261,12 @@ export class Conversa extends DurableObject {
       // O corpo já diz a situação do pedido, também quando a comanda não aceitou.
       if (corpo.estado) { tipo = 'situacao'; status = 200; }
     }
-    if (tipo === 'cliente') {
+    if (tipo === 'consulta') {
+      if (s.consulta?.id === id && !s.consulta.pedidos && s.prazos.responder) {
+        s.consulta.pedidos = status === 200 && Array.isArray(corpo.pedidos) ? corpo.pedidos : null;
+        s.prazos.responder = Date.now();
+      }
+    } else if (tipo === 'cliente') {
       if (id === 'cliente-' + s.pedidoId) {
         s.semCadastro = false; // a IA esperava o endereço do cliente para começar
         if (s.cedo && s.prazos.responder) s.prazos.responder = Math.min(s.prazos.responder, Math.max(Date.now(), s.ultima + this.cedo));
@@ -392,6 +398,21 @@ export class Conversa extends DurableObject {
     await this.#atualizarCardapio();
     if (velha()) return;
 
+    // "Já saiu?": procura no banco da comanda antes de responder. Sem resposta (loja desligada ou app antigo), segue sem a situação.
+    if (this.env.COMANDA_KEY && Bot.querSituacao(s.c)) {
+      const q = s.consulta, loja = this.env.FILA.getByName('loja');
+      if (q?.vez !== vez) {
+        if (await loja.ligada()) {
+          if (velha()) return;
+          s.consulta = { vez, id: `situacao-${s.pedidoId}.${vez}`, ate: Date.now() + ESPERAR_SITUACAO };
+          s.paraFila.push({ id: s.consulta.id, tipo: 'consulta', metodo: 'GET', caminho: '/bot/situacao?telefone=' + s.fone });
+          s.prazos.fila = Date.now(); s.prazos.responder = s.consulta.ate;
+          return;
+        }
+        if (velha()) return;
+      }
+    } else s.consulta = null;
+
     // Com IA_KEY, quem responde é a IA local, sem custo. Sem ela, o Claude.
     const local = !!this.env.IA_KEY;
     if (!local && !this.env.ANTHROPIC_API_KEY) {
@@ -404,6 +425,7 @@ export class Conversa extends DurableObject {
     }
 
     const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c), antes = copia.msgs.length;
+    if (s.consulta?.vez === vez && s.consulta.pedidos) copia.situacao = s.consulta.pedidos;
     copia.cobrado = s.cobrado ?? ''; // só a cobrança que já saiu; a que espera a loja não conta
     this.abortar = new AbortController();
     try {
@@ -417,7 +439,8 @@ export class Conversa extends DurableObject {
     const falta = s.soltar - Date.now(), { signal } = this.abortar;
     if (falta > 0 && !velha()) await new Promise(ok => { const t = setTimeout(ok, falta); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
     if (velha()) return;
-    s.falhas = 0;
+    s.falhas = 0; s.consulta = null;
+    delete copia.situacao;
     s.c = copia;
     if (copia.estado === 'cozinha') s.fechado = 'confirmado'; // também quando ele desiste de mudar
     if (copia.outro) { // outro pedido, ou mudança: o anterior já está fechado na comanda

@@ -526,11 +526,45 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     delete c.altera; delete c.confirmado;
   }
 
+  // "Já saiu?", "cadê meu pedido?": a resposta vem do banco da comanda (c.situacao, preenchida por conversa.js).
+  const MEU_PEDIDO = /\b(?:cade|meu pedido|minha pizza|ja (?:saiu|ta (?:pronto|vindo|chegando)|esta (?:pronto|vindo|chegando))|saiu (?:pra|para) entrega|nao chegou|situacao do pedido|status|como (?:ta|esta) o pedido)\b/;
+  function querSituacao(c) {
+    const novas = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1), t = norm(novas.map(m => m.texto).join(' '));
+    if (!t || t.length >= 80 || PROBLEMA.test(t) || CANCELA.test(t) || ALERGIA.test(t) || PEDE_PIX.test(t) || JA_PAGOU.test(t)) return false;
+    // Antes de pedir, "demora quanto?" é sobre o prazo da casa. Só vale quando ele fala de um pedido que já fez.
+    if (c.estado === 'bot') return !c.pedido.itens.length && !c.altera && MEU_PEDIDO.test(t) && !/\b(?:quero|queria|fazer|anota|manda)\b/.test(t);
+    return ['conferir', 'cozinha'].includes(c.estado) && (CADE.test(t) || MEU_PEDIDO.test(t)) && !TROCA.test(t) && !c.pedido.itens.some(x => t.includes(norm(x.nome)));
+  }
+  /** Lê os pedidos do telefone do cliente. { texto, pessoa } ou null quando não há o que dizer. */
+  function situacao(pedidos, fala, cfg) {
+    const vale = pedidos.filter(p => !['finalizado', 'cancelado'].includes(p.situacao)), nao = /\bnao (?:chegou|chega)\b/.test(fala);
+    const pessoa = (texto, motivo) => ({ texto: `${texto} Vou chamar uma pessoa da equipe para ver isso com você. É só um pouquinho.`, pessoa: motivo });
+    if (!vale.length) {
+      const p = pedidos[0];
+      if (!p) return pessoa('Não achei nenhum pedido de hoje neste número.', 'O cliente pergunta de um pedido, mas não há nenhum neste número nas últimas 24 horas.');
+      return p.situacao === 'cancelado' ? pessoa(`O pedido nº ${p.numero} aparece aqui como cancelado.`, `O cliente pergunta do pedido nº ${p.numero}, que está cancelado.`)
+        : pessoa(`O pedido nº ${p.numero} aparece aqui como ${p.tipo === 'retirada' ? 'já retirado' : 'já entregue'}.`, `O cliente pergunta do pedido nº ${p.numero}, que está finalizado.`);
+    }
+    const min = p => Math.floor((Date.now() - p.criado) / 60000), retira = p => p.tipo === 'retirada';
+    const frase = p => ({
+      aberto: 'está com a equipe, que confirma por aqui',
+      preparando: 'está sendo preparado 🍕',
+      pronto: retira(p) ? 'está pronto, pode vir buscar! 🍕' : 'está pronto e logo sai para entrega',
+      saiuEntrega: 'já saiu para entrega 🛵',
+    })[p.situacao] ?? 'está em andamento';
+    const texto = vale.map(p => `${vale.length > 1 ? `O pedido nº ${p.numero}` : 'Seu pedido'} ${frase(p)}`).map(x => /[!🍕🛵]$/u.test(x) ? x : x + '.').join('\n');
+    const tarde = vale.find(p => min(p) > (p.situacao === 'saiuEntrega' ? 1.5 : 1) * PRAZO && !(retira(p) && p.situacao === 'pronto')) ?? (nao && vale.find(p => p.situacao === 'saiuEntrega' && min(p) > PRAZO));
+    if (tarde) return pessoa(`${texto}\n\nDesculpa a demora!`, `O cliente pergunta do pedido nº ${tarde.numero}, feito há ${min(tarde)} minutos (${tarde.situacao}).`);
+    const espera = vale.some(p => ['aberto', 'preparando'].includes(p.situacao)) ? (vale.every(retira) ? 'A gente te avisa por aqui quando ficar pronto.' : `A entrega costuma levar ${cfg.tempo || 'até 60 minutos, conforme a demanda'}.`) : '';
+    return { texto: [texto, espera].filter(Boolean).join('\n\n') };
+  }
+
   /** Resposta certa sem a IA, ou null. Também decide quando a mensagem já é de outro pedido. */
   function depoisDoPedido(c, cfg) {
     const min = depois(c), i = c.msgs.findLastIndex(m => m.de !== 'cliente') + 1, novas = c.msgs.slice(i), t = norm(novas.map(m => m.texto).join(' '));
     const r = (resposta, atendente = null) => ({ resposta, pedido: c.pedido, clienteConfirmou: false, atendente });
     const prazo = c.pedido.tipo === 'retirada' ? 'A gente te avisa por aqui quando ficar pronto.' : `A entrega costuma levar ${cfg.tempo || 'até 60 minutos, conforme a demanda'}. A gente te avisa por aqui quando sair.`;
+    if (c.situacao) { const x = situacao(c.situacao, t, cfg); return r(x.texto, x.pessoa ?? null); }
     // Pedido anotado, esperando a equipe: só o prazo. O resto segue como antes.
     if (c.estado === 'conferir') return t.length < 60 && CADE.test(t) && !PROBLEMA.test(t) && !PEDE_PIX.test(t) && !JA_PAGOU.test(t) && !c.pedido.itens.some(x => t.includes(norm(x.nome))) ? r(`Seu pedido já está com a equipe, que confirma por aqui.\n\n${prazo}`) : null;
     if (c.altera && c.estado === 'bot' && DEIXA.test(t)) { voltarAoConfirmado(c); return r('Tudo bem! Seu pedido continua como estava.'); }
@@ -682,6 +716,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // Trocar o pagamento para o cartão antes do sim muda o total (taxa da máquina): a comanda aparece de novo.
     const jaVista = !!c.mostrada && c.mostrada === marca(p) && (c.estado === 'conferir' || !c.pedido.pagamento || v.maquina === validar(c.pedido, cfg).maquina);
     const igual = c.estado === 'conferir' && JSON.stringify(c.pedido) === JSON.stringify(p); // já anotado, sem mudança
+    if (pronta && c.situacao) { dizer(r.resposta); return r; }
     if (c.altera && c.estado === 'bot' && !quis && r.pedido && mesmo(c.altera.pedido, p)) { voltarAoConfirmado(c); dizer('Tudo bem! Seu pedido continua como estava.'); return r; }
     // Uma confirmação só (Levy, 30/12): quem já viu a comanda e muda algo não precisa de outro "sim".
     const fecha = c.viu && !igual && v.completo && !perguntou(c) && mudancaClara(c, novas, ((x) => p.tipo === 'retirada' ? semEndereco(x, v, p) : x)(semFrasesErradas(r.resposta, p)), p);
@@ -726,5 +761,5 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     dizer(texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n[[COMANDA]]\n\n').replaceAll('[[COMANDA]]', v.mostravel ? comanda(p, v) : parcial).trim());
     return r;
   }
-  return { nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix, mudancaAceita, voltarAoConfirmado, naoMudou };
+  return { nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix, querSituacao, mudancaAceita, voltarAoConfirmado, naoMudou };
 })();
