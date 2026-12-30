@@ -585,7 +585,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   }
 
   /** Mensagem completa, que não costuma vir em pedaços: dá para esperar menos antes de responder. Depois de "oi" quase sempre vem mais. */
-  const completa = (c, cfg) => !!naHora(c, cfg) && !SO_OI.test(norm(c.msgs.at(-1).texto));
+  const completa = (c, cfg) => (!!naHora(c, cfg) && !SO_OI.test(norm(c.msgs.at(-1).texto))) || querSituacao(c);
 
   // conversa: objeto de nova(); perguntar(turnos) -> objeto JSON do modelo.
   async function responder(c, cfg, perguntar) {

@@ -57,6 +57,19 @@ async function api(rota, corpo) {
 }
 function avisar(texto) { for (const a of document.querySelectorAll('.aviso')) { a.hidden = !texto; if (a.textContent !== texto) a.textContent = texto; } }
 
+// O serviço avisa por aqui quando há novidade. Com a ligação aberta, a busca de tempo em tempo é só garantia.
+let fio = null, fioEm = 0;
+const ouvindo = () => fio?.readyState === 1;
+function ouvir() {
+  if (document.hidden || fio || Date.now() - fioEm < 10_000) return; // se não ligar, tenta de novo sem insistir
+  fioEm = Date.now();
+  const w = fio = new WebSocket(location.origin.replace('http', 'ws') + '/conversas/api/avisos');
+  w.onopen = () => { if (fio === w) buscar(); }; // o que mudou enquanto ligava
+  w.onmessage = () => { if (fio === w) buscar(); };
+  w.onclose = () => { if (fio !== w) return; fio = null; if (dentro && !document.hidden) { clearTimeout(relogio); relogio = setTimeout(buscar, 1000); } };
+}
+function desligar() { const w = fio; fio = null; fioEm = 0; w?.close(); }
+
 async function buscar() {
   if (buscando) { deNovo = true; return; }
   clearTimeout(relogio);
@@ -82,7 +95,7 @@ async function buscar() {
     if (!dentro) { $('#app').hidden = false; $('#vazia').hidden = false; $('#vazia').textContent = 'Carregando as conversas…'; }
     avisar(chegou ? `Sem conexão. Mostrando até ${hora(chegou)}.` : 'Sem conexão. Tentando de novo.');
   } finally { buscando = false; }
-  if (!document.hidden) relogio = setTimeout(buscar, deNovo ? 0 : 4000);
+  if (!document.hidden) { ouvir(); relogio = setTimeout(buscar, deNovo ? 0 : ouvindo() ? 15_000 : 4000); }
   deNovo = false;
 }
 
@@ -127,7 +140,7 @@ async function carregarAnteriores(n, ate = 0) {
 }
 
 function pedirSenha(erro) {
-  clearTimeout(relogio);
+  clearTimeout(relogio); desligar();
   for (const m of [conversas, antigas, anteriores]) m.clear();
   desde = chegou = carregou = proxima = 0; busca = { q: '', lista: [], proxima: 0 }; dentro = false; mostrada = marca = '';
   tocando?.pause();
@@ -518,7 +531,7 @@ async function atualizar(voltou) {
 }
 atualizar(); setInterval(() => { if (!document.hidden) atualizar(); }, 5 * 60_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(true); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(relogio); else if (dentro || $('#entrar').hidden) buscar(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(relogio); desligar(); } else if (dentro || $('#entrar').hidden) buscar(); });
 addEventListener('online', () => { if ($('#entrar').hidden) buscar(); });
 
 history.replaceState(null, '');

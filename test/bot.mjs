@@ -222,7 +222,8 @@ await t('pergunta não confirma o pedido, mesmo que a IA diga que sim',async()=>
   for(const x of ['sim','pode mandar','tá certo, pode fazer','isso mesmo, vou esperar','já pode mandar','vocês podem mandar']){const c=await abre();await diz(c,x,'Certo!');assert.equal(c.estado,'conferir',x)}
   const c=await abre();await diz(c,'sim','Certo!');const m=await diz(c,'demora muito?','Até 60 minutos.');assert.equal(c.estado,'conferir');assert(m.includes('até 60 minutos')&&m.includes('com a equipe'),m)});
 await t('espera menos só quando a mensagem está completa',()=>{
-  assert.deepEqual(['cardápio','quanto é o bauru?','oi','boa noite','uma calabresa g'].map(x=>Bot.completa(conv(x),{})),[true,true,false,false,false]);assert.equal(Bot.completa({...nova(),msgs:[{de:'cliente',audio:'a'}]},{}),false)});
+  assert.deepEqual(['cardápio','quanto é o bauru?','oi','boa noite','uma calabresa g'].map(x=>Bot.completa(conv(x),{})),[true,true,false,false,false]);assert.equal(Bot.completa({...nova(),msgs:[{de:'cliente',audio:'a'}]},{}),false);
+  const dep=x=>({...conv(x),estado:'cozinha',confirmado:Date.now(),pedido:P()});assert.deepEqual(['já saiu?','cadê meu pedido?','manda mais uma coca'].map(x=>Bot.completa(dep(x),{})),[true,true,false])});
 await t('sim na hora só fecha logo depois da comanda',async()=>{
   const abre=async(resposta,ped=P())=>{const c=conv('quero');await responder(c,{},fila(R({resposta,pedido:ped})));return c};
   const diz=async(c,texto,r)=>{c.msgs.push({de:'cliente',texto});const f=fila(r,r);await responder(c,{},f);return f.n};
