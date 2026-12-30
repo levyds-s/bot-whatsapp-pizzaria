@@ -29,6 +29,8 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 
 `/conversas/` é um app para ler, no celular, tudo o que o bot e os clientes escreveram, e para assumir uma conversa, responder e devolver ao bot, mesmo fora do Wi-Fi e com o computador da loja desligado. No iPhone: abrir no Safari, Compartilhar, "Adicionar à Tela de Início". A página (`public/conversas/`) é pública e não tem dados; `src/painel.js` só entrega as conversas a quem entrou com `CONVERSAS_SENHA`. A entrada vale 30 dias, 10 senhas erradas bloqueiam aquela rede por 15 minutos, e trocar a senha derruba todos os celulares. Mostra também as conversas antigas, sem prazo, com busca.
 
+Também confirma ou recusa o pedido (precisa do app da comanda 1.0.21 no computador da loja). A tela mostra o pedido como está na comanda, e o toque vira a tarefa `POST /bot/decisao` com a `versao` vista. Quem decide é a comanda: ela recusa versão velha e não imprime duas vezes. Com o computador desligado, o botão não funciona, e uma confirmação sem resposta vence em 45 segundos, para não imprimir horas depois.
+
 O histórico fica em `src/historico.js`: um objeto com o texto de todas as conversas e um por cliente com as fotos, os PDFs e os áudios, copiados da Meta assim que chegam (ela só guarda por 7 dias). Os arquivos param de ser guardados em 4 GB, para sobrar espaço para o bot no plano grátis (5 GB); o texto continua. A lixeira no alto da conversa apaga tudo daquele cliente. O áudio toca no iPhone e no iPad a partir do sistema 18.4.
 
 ## Segredos (painel do Cloudflare, tipo Secret, nunca no código)

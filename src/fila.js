@@ -4,6 +4,8 @@ import { DurableObject } from 'cloudflare:workers';
 import { lerCardapio } from './cardapio-app.js';
 
 const REENTREGA = 30_000, VALIDADE_CONSULTA = 120_000;
+const VALIDADE_DECISAO = 45_000; // confirmar um pedido horas depois, quando o computador liga, imprimiria fora de hora
+const LIGADA = 20_000;           // o computador busca a cada 5 segundos
 const MAX_CONVERSAS = 600 * 1024;               // por busca; o computador aceita até 1 MB
 const LEMBRAR_APAGADA = 48 * 3600_000;
 const TENTATIVAS = 10, ESPERA_SENHA = 15 * 60_000; // senha do app Conversas
@@ -13,6 +15,7 @@ export class Fila extends DurableObject {
   entregues = new Map(); // id -> quando foi entregue; se perder, entrega de novo, sem duplicar
   consultas = new Map(); // pedidoId -> última consulta de situação
   seq = null;            // número da última mudança em uma conversa
+  visto = 0;             // última busca do computador da loja
   pedirCardapio = 0;     // quando pedir o cardápio de novo ao computador da loja
 
   /** O computador da loja liga aqui. Parado, o objeto hiberna e a ligação continua aberta. */
@@ -83,8 +86,11 @@ export class Fila extends DurableObject {
     return { tudo, ate: ultimo, lista };
   }
 
+  /** O computador da loja está ligado e com internet? */
+  async ligada() { return Date.now() - this.visto < LIGADA; }
+
   /** Para o app Conversas (src/painel.js). */
-  async conversas(desde) { return this.#conversasDesde(desde); }
+  async conversas(desde) { return { ...(await this.#conversasDesde(desde)), loja: await this.ligada() }; }
 
   /** Conta a tentativa antes de conferir a senha. false = passou do limite; espera 15 minutos. */
   async tentarSenha(quem) {
@@ -127,7 +133,7 @@ export class Fila extends DurableObject {
   }
 
   async trocar(respostas) {
-    const agora = Date.now(), st = this.ctx.storage;
+    const agora = this.visto = Date.now(), st = this.ctx.storage;
     for (const r of respostas.slice(0, 50)) {
       if (typeof r?.id !== 'string') continue;
       if (r.id === 'cardapio') { await this.#guardarCardapio(r, agora); continue; }
@@ -146,6 +152,7 @@ export class Fila extends DurableObject {
     }
     for (const [k, t] of await st.list({ prefix: 't:' })) {
       if (t.tipo === 'cliente' && agora - t.em > VALIDADE_CONSULTA) { await st.delete(k); continue; }
+      if (t.tipo === 'decisao' && agora - t.em > VALIDADE_DECISAO) { await st.delete(k); continue; } // a situação do pedido diz o que valeu
       if (agora - (this.entregues.get(t.id) ?? 0) < REENTREGA || saem.length >= 20) continue;
       this.entregues.set(t.id, agora);
       saem.push({ id: t.id, metodo: t.metodo, caminho: t.caminho, corpo: t.corpo });

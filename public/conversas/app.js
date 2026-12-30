@@ -7,6 +7,7 @@ const QUEM = { cliente: 'cliente', bot: 'bot', atendente: 'atendente' };
 // anteriores: conversas mais velhas do cliente que está aberto, da mais velha para a mais nova.
 const conversas = new Map(), antigas = new Map(), anteriores = new Map(), apagadas = new Set();
 let proxima = 0, carregou = 0, busca = { q: '', lista: [], proxima: 0 };
+let loja = true; // o computador da loja está ligado?
 let desde = 0, relogio = 0, buscando = false, deNovo = false, chegou = 0, dentro = false, aberta = '', mostrada = '';
 
 let lidas = {};
@@ -28,12 +29,14 @@ const nome = c => c.pedido?.cliente?.trim() || telefone(c.fone);
 const ultima = c => c.msgs.at(-1)?.hora ?? c.ultima;
 const inicio = c => c.inicio ?? c.msgs[0]?.hora ?? c.ultima;
 /** O que mostrar de um cliente: a conversa de agora ou, sem ela, a última encerrada. */
-const atual = n => { const c = conversas.get(n); return c?.msgs.length ? c : antigas.get(n) ?? c; };
+const temAlgo = c => c.msgs.length > 0 || c.estado !== 'bot';
+const atual = n => { const c = conversas.get(n); return c && temAlgo(c) ? c : antigas.get(n) ?? c; };
 const viva = c => conversas.get(c.nome) === c;
 const espera = c => ['atendente', 'recusado'].includes(c.estado) && c.msgs.at(-1)?.de !== 'atendente';
 /** [frase curta, cor] */
 function situacao(c) {
   if (!viva(c)) return ['Encerrada', 'neutro'];
+  if (c.decisao) return [c.decisao === 'confirmar' ? 'Confirmando na comanda' : 'Recusando na comanda', 'amarelo'];
   if (c.estado === 'conferir') return c.enviando ? ['Indo para a comanda', 'amarelo'] : ['Pedido a conferir', 'amarelo'];
   if (c.estado === 'cozinha') return ['Na cozinha', 'verde'];
   if (c.estado === 'atendente' || c.estado === 'recusado') return espera(c) ? ['Precisa de pessoa', 'vermelho'] : ['Pessoa atendendo', 'verde'];
@@ -64,7 +67,7 @@ async function buscar() {
       if (r.tudo) conversas.clear();
       for (const c of r.lista) c.apagada ? conversas.delete(c.nome) : conversas.set(c.nome, c);
       mais = r.lista.length > 0 && r.ate !== desde; // muita coisa vem em partes
-      desde = r.ate;
+      desde = r.ate; loja = r.loja !== false;
     }
     for (const v of velhas) if (v.hid && v.msgs.length && conversas.get(v.nome)?.hid !== v.hid) arquivar(v);
     chegou = Date.now();
@@ -142,7 +145,7 @@ function desenharLista() {
   const nomes = [...new Set([...conversas.keys(), ...antigas.keys()])], doServidor = new Set(busca.q === q ? busca.lista.map(c => c.nome) : []);
   // Depois da primeira página, o que a busca trouxe de mais velho só aparece na ordem certa com as páginas do meio.
   const naPagina = c => viva(c) || !proxima || ultima(c) >= proxima || c.nome === aberta;
-  const achadas = nomes.map(atual).filter(c => c.msgs.length || espera(c) || c.nome === aberta)
+  const achadas = nomes.map(atual).filter(c => temAlgo(c) || c.nome === aberta)
     .filter(c => !q ? naPagina(c) : doServidor.has(c.nome) || texto(c).includes(q) || (numeros.length > 3 && !/[a-z]/.test(q) && c.fone.includes(numeros))).sort((a, b) => ultima(b) - ultima(a));
   $('#lista').replaceChildren(...achadas.map(c => {
     const m = c.msgs.at(-1), [frase, cor] = situacao(c);
@@ -156,7 +159,7 @@ function desenharLista() {
     if (c.nome === aberta) b.setAttribute('aria-current', 'true');
     return el('li', '', b);
   }));
-  const todas = [...conversas.values()].filter(c => c.msgs.length), pessoas = todas.filter(espera).length, conferir = todas.filter(c => c.estado === 'conferir').length;
+  const todas = [...conversas.values()].filter(temAlgo), pessoas = todas.filter(espera).length, conferir = todas.filter(c => c.estado === 'conferir').length;
   const total = pessoas || conferir ? `${todas.length}` : `${todas.length} ${todas.length === 1 ? 'conversa' : 'conversas'} em 24 h`;
   $('#contagem').replaceChildren(...[[total, 'neutro'], conferir && [`${conferir} a conferir`, 'amarelo'], pessoas && [`${pessoas} sem resposta`, 'vermelho']].filter(Boolean).map(([t, cor]) => el('span', cor, t)));
   $('#vazia').hidden = achadas.length > 0;
@@ -249,23 +252,46 @@ const descer = () => { msgs.scrollTop = msgs.scrollHeight; };
 msgs.addEventListener('scroll', () => { noFim = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80; }, { passive: true });
 
 let verPedido = false;
+/** Pedido esperando a equipe: mostra como ele está na comanda, não como o bot anotou. */
+const conferindo = c => viva(c) && c.estado === 'conferir' && !c.enviando;
+const naComanda = c => conferindo(c) ? c.comanda : null;
+const total = c => naComanda(c)?.total ?? c.conta?.total;
 function desenharPedido(c) {
   const p = c.pedido ?? {}, v = c.conta ?? {}, tem = !!v.linhas?.length, [frase, cor] = situacao(c), b = $('#estado');
   const linha = (nome, valor, classe = '') => { const e = el('p', 'item ' + classe, el('span', '', nome), el('i')); e.dataset.valor = brl(valor); return e; };
-  b.replaceChildren(el('span', cor, frase), ...(tem ? [el('span', 'neutro', `Pedido ${brl(v.total)}`), el('i', '', '❯')] : []));
+  b.replaceChildren(el('span', cor, frase), ...(tem ? [el('span', 'neutro', `Pedido ${brl(total(c))}`), el('i', '', '❯')] : []));
   b.disabled = !tem; b.setAttribute('aria-expanded', String(tem && verPedido));
   $('#motivo').hidden = !(c.estado === 'atendente' && c.motivo && c.motivo !== 'Um atendente assumiu a conversa.'); $('#motivo').textContent = c.motivo ?? '';
   $('#pedido').hidden = !tem || !verPedido;
+  desenharDecisao(c);
   if (!tem) return;
+  const k = naComanda(c), avisos = !conferindo(c) ? [] : [c.avisoDecisao, !loja && 'O computador da loja está desligado ou sem internet. Ligue ele para confirmar.',
+    loja && !k && 'Para confirmar por aqui, o app da comanda no computador da loja precisa da versão 1.0.21.', ...(k?.avisos ?? []), k && !k.imprime && 'A impressão automática está desligada: confirmar não imprime.'].filter(Boolean);
+  if (k) return $('#pedido').replaceChildren(
+    ...avisos.map(a => el('p', 'atencao', a)),
+    ...k.linhas.map(l => linha(`${l.qtd}x ${l.nome}${l.obs ? ` (${l.obs})` : ''}`, l.total)),
+    ...(k.taxa ? [linha('Entrega', k.taxa)] : []), ...(k.maquina ? [linha('Taxa do cartão', k.maquina)] : []), ...(k.desconto ? [linha('Desconto', -k.desconto)] : []), linha('Total', k.total, 'total'),
+    el('p', 'entrega', [`Pedido nº ${k.numero}${k.cliente ? `, ${k.cliente}` : ''}`, k.tipo === 'retirada' ? 'Retirada na pizzaria' : k.endereco, k.pagamento, k.obs && `Obs.: ${k.obs}`].filter(Boolean).join('\n')));
   const pago = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão', credito: 'Cartão de crédito', debito: 'Cartão de débito' }[p.pagamento];
   $('#pedido').replaceChildren(
+    ...avisos.map(a => el('p', 'atencao', a)),
     ...v.linhas.map(l => linha(`${l.qtd}x ${l.nome}${l.obs ? ` (${l.obs})` : ''}`, l.total)),
     ...(v.taxa ? [linha('Entrega', v.taxa)] : []), ...(v.maquina ? [linha('Taxa do cartão', v.maquina)] : []), linha('Total', v.total, 'total'),
     el('p', 'entrega', [p.tipo === 'retirada' ? 'Retirada na pizzaria' : p.tipo === 'entrega' ? [p.endereco, v.bairro, p.referencia].filter(Boolean).join(', ') : '', pago && `${pago}${v.troco ? `, troco de ${brl(v.troco)}` : ''}`, p.obs && `Obs.: ${p.obs}`].filter(Boolean).join('\n')));
 }
+function desenharDecisao(c) {
+  const k = naComanda(c);
+  document.body.classList.toggle('conferindo', conferindo(c));
+  $('#decidir').hidden = !k;
+  if (!k) return;
+  $('#confirmar-pedido').textContent = c.decisao === 'confirmar' ? 'Confirmando…' : `Confirmar ${brl(k.total)}`;
+  $('#recusar-pedido').textContent = c.decisao === 'recusar' ? 'Recusando…' : 'Recusar';
+  for (const b of $('#decidir').children) b.disabled = !!c.decisao || ocupado || !loja;
+  $('#decidir').dataset.versao = k.versao; // a que está na tela
+}
 $('#estado').addEventListener('click', () => { verPedido = !verPedido; const c = atual(aberta), fim = noFim; if (c) desenharPedido(c); if (fim) descer(); });
 
-let marca = '';
+let marca = '', conferia = false;
 function desenharConversa() {
   const c = atual(aberta);
   document.body.classList.toggle('lendo', !!c);
@@ -277,12 +303,13 @@ function desenharConversa() {
     try { localStorage.setItem('lidas', JSON.stringify(lidas)); } catch {}
   }
   const deAgora = conversas.get(aberta), a = anteriores.get(aberta);
-  const agora = [c.nome, c.hid, c.n, c.digitando, viva(c), deAgora?.n, a?.lista.length, a?.mais, a?.falhou].join();
+  const agora = [c.nome, c.hid, c.n, c.digitando, viva(c), loja, deAgora?.n, a?.lista.length, a?.mais, a?.falhou].join();
   if (agora === marca) return; // nada mudou: não mexe na rolagem nem no que está selecionado
   marca = agora;
   const f = telefone(c.fone);
   $('#titulo').textContent = nome(c); $('#fone').textContent = nome(c) === f ? '' : f;
-  if (mostrada !== c.nome) verPedido = false;
+  // Pedido para conferir abre sozinho, também quando ele chega com a conversa aberta.
+  if (mostrada !== c.nome || conferindo(c) !== conferia) verPedido = conferia = conferindo(c);
   desenharPedido(c);
   desenharResposta(c, deAgora);
   // Só troca o que mudou, para as fotos não piscarem.
@@ -344,16 +371,16 @@ function desenharResposta(c, agora) {
   $('#assumir').hidden = !agora || humano(agora);
 }
 
-async function comandar(tipo, texto = '', id = novoId()) {
-  const conversa = aberta, botoes = [$('#assumir'), $('#devolver'), $('#responder button')];
+async function comandar(tipo, texto = '', id = novoId(), mais = {}) {
+  const conversa = aberta, botoes = [$('#assumir'), $('#devolver'), $('#responder button'), $('#confirmar-pedido'), $('#recusar-pedido')];
   if (ocupado || !conversa) return false;
   ocupado = true; botoes.forEach(b => { b.disabled = true; }); falhar('');
-  try { await api('comando', { id, conversa, tipo, texto }); return true; }
+  try { await api('comando', { id, conversa, tipo, texto, ...mais }); return true; }
   catch (e) {
     if (e.status === 401) pedirSenha('Entre de novo para continuar.');
     else if (conversa === aberta) falhar(e.status ? e.message : 'Sem conexão. Tente de novo.');
     return false;
-  } finally { ocupado = false; botoes.forEach(b => { b.disabled = false; }); if (dentro) buscar(); }
+  } finally { ocupado = false; botoes.forEach(b => { b.disabled = false; }); const c = atual(aberta); if (c) desenharDecisao(c); if (dentro) buscar(); }
 }
 
 campo.addEventListener('input', () => { rascunhos.set(aberta, { texto: campo.value }); ajustar(); });
@@ -374,6 +401,12 @@ $('#responder').addEventListener('submit', async e => {
   if (aberta === conversa) { campo.value = ''; ajustar(); }
 });
 $('#responder button').addEventListener('pointerdown', e => e.preventDefault()); // o teclado continua aberto
+const decidir = (tipo, versao = Number($('#decidir').dataset.versao)) => comandar(tipo, '', novoId(), { versao });
+$('#confirmar-pedido').addEventListener('click', () => decidir('confirmar'));
+$('#recusar-pedido').addEventListener('click', () => {
+  const c = atual(aberta), versao = Number($('#decidir').dataset.versao);
+  if (c) perguntar(c.nome, `Recusar o pedido de ${nome(c)}?`, 'O pedido sai da comanda, o cliente recebe um aviso e a conversa fica com você.', 'Recusar pedido', () => { caixa.close(); if (aberta === c.nome) decidir('recusar', versao); });
+});
 $('#assumir').addEventListener('click', () => comandar('assumir'));
 $('#devolver').addEventListener('click', () => comandar('devolver'));
 
@@ -427,12 +460,19 @@ addEventListener('popstate', e => { aberta = e.state?.aberta ?? ''; abrir(); });
 let digitou = 0;
 $('#busca').addEventListener('input', () => { clearTimeout(digitou); desenharLista(); if ($('#busca').value.trim()) digitou = setTimeout(carregarAntigas, 350); });
 $('#mais').addEventListener('click', () => carregarAntigas(true));
-// Apagar pede confirmação e só some da tela depois que o servidor apagou.
+// Recusar e apagar pedem confirmação.
 const caixa = $('#confirmar');
-$('#apagar').addEventListener('click', () => { const c = atual(aberta); if (!c) return; $('#pergunta').textContent = `Apagar todas as conversas de ${nome(c)}?`; $('#recusa').hidden = true; caixa.dataset.nome = c.nome; caixa.showModal(); });
+let fazer = null;
+function perguntar(n, titulo, texto, botao, f) {
+  $('#pergunta').textContent = titulo; $('#consequencia').textContent = texto; $('#fazer').textContent = botao;
+  $('#recusa').hidden = true; caixa.dataset.nome = n; fazer = f; caixa.showModal();
+}
+$('#fazer').addEventListener('click', () => fazer?.());
+$('#apagar').addEventListener('click', () => { const c = atual(aberta); if (c) perguntar(c.nome, `Apagar todas as conversas de ${nome(c)}?`, 'As mensagens, as fotos e os áudios deste cliente somem daqui para sempre. No WhatsApp e na comanda nada muda.', 'Apagar tudo', apagarTudo); });
 $('#desistir').addEventListener('click', () => caixa.close());
-$('#apagar-mesmo').addEventListener('click', async () => {
-  const n = caixa.dataset.nome, b = $('#apagar-mesmo');
+/** Só some da tela depois que o servidor apagou. */
+async function apagarTudo() {
+  const n = caixa.dataset.nome, b = $('#fazer');
   b.disabled = true; $('#recusa').hidden = true;
   try {
     await api('apagar', { conversa: n });
@@ -447,7 +487,7 @@ $('#apagar-mesmo').addEventListener('click', async () => {
     else { $('#recusa').hidden = false; $('#recusa').textContent = e.status ? e.message : 'Sem conexão. Tente de novo.'; }
   }
   b.disabled = false;
-});
+}
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(relogio); else if (dentro || $('#entrar').hidden) buscar(); });
 addEventListener('online', () => { if ($('#entrar').hidden) buscar(); });
 
