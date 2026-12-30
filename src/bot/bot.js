@@ -212,7 +212,8 @@ globalThis.Bot = (() => {
     const l = ['*Seu pedido*'];
     for (const x of v.linhas) l.push(`${x.qtd}x ${x.nome}${x.obs ? ` (${x.obs})` : ''}`);
     l.push('');
-    if (p.tipo === 'entrega') l.push([p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro, p.referencia].filter(Boolean).join(', '));
+    // A tabela diz "só de dia" no Bôto, mas a casa entrega à noite também (Levy, 30/12).
+    if (p.tipo === 'entrega') l.push([p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', '));
     else l.push('Retirada na pizzaria' + (p.cliente ? `, em nome de ${p.cliente}` : ''));
     if (p.pagamento) l.push(PAG[p.pagamento] + (v.troco ? `, troco para ${brl(v.troco)}` : ''));
     if (p.obs) l.push(p.obs);
