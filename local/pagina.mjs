@@ -32,7 +32,7 @@ http.createServer(async (req, res) => {
     if (desistiu.signal.aborted) return;
     try {
       const { cfg, turnos } = JSON.parse(corpo);
-      json(200, lerResposta(await chamarModelo(montarPergunta(cfg, turnos), { url, signal: AbortSignal.any([desistiu.signal, AbortSignal.timeout(90_000)]) })));
+      json(200, lerResposta(await chamarModelo(montarPergunta(cfg, turnos, { curto: true }), { url, signal: AbortSignal.any([desistiu.signal, AbortSignal.timeout(90_000)]) })));
     } catch (e) {
       if (desistiu.signal.aborted) return;
       console.error(new Date().toLocaleTimeString('pt-BR'), 'Falhou:', e.message);
