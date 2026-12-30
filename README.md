@@ -38,7 +38,9 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 
 ## Ajustes
 
-Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
+Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS` e `MODELO`. Opcionais, no painel: `CHAVE_PIX` (como Secret) e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
+
+**Cobrança no Pix:** depois que o cliente confirma e a loja recebe o pedido, o bot manda o Pix copia e cola com o valor total, sozinho em uma mensagem. O valor vem da conta do código, nunca da IA. Se o pedido mudar, vai um código novo. A chave é a do app ou `CHAVE_PIX`; se ela não for um CPF, CNPJ, celular, e-mail ou chave aleatória válidos, o bot manda só a chave escrita. Um número de 11 dígitos que serve para CPF e celular também cai nesse caso: escreva `+55...` ou `000.000.000-00`. `PIX_NOME` e `PIX_CIDADE` (Secrets opcionais) trocam o nome e a cidade escritos no código. O bot não sabe se o dinheiro caiu: o atendente confere.
 
 Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa, `#pedido` manda um pedido falso à comanda sem usar a IA (só precisa de `COMANDA_KEY`) e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
 

@@ -70,7 +70,7 @@ export class Conversa extends DurableObject {
     if (this.env.COMANDA_KEY) await this.env.FILA.getByName('loja').publicar({ nome, n: Math.max(Date.now(), (n ?? 0) + 1), apagada: true }).catch(e => console.error('O app não soube que a conversa acabou:', e.message));
   }
   #dizer(texto) { this.s.c.msgs.push({ de: 'bot', texto, hora: Date.now() }); this.#mandar({ texto }); }
-  #mandar(...m) { this.s.saida.push(...m); this.s.prazos.enviar = Date.now(); }
+  #mandar(...m) { for (const x of m) if (x.pix) this.s.cobrado = x.texto; this.s.saida.push(...m); this.s.prazos.enviar = Date.now(); }
   #nota(texto) { if (this.teste) this.#mandar({ texto: `_[teste] ${texto}_` }); }
   #pessoa(motivo, fala) {
     this.s.c.estado = 'atendente'; this.s.c.motivo = motivo;
@@ -140,7 +140,7 @@ export class Conversa extends DurableObject {
         c.motivo = '';
         if (s.fechado) {
           // O pedido anterior já foi fechado na comanda: o próximo é outro.
-          s.pedidoId = crypto.randomUUID(); s.enviado = ''; c.mostrada = '';
+          s.pedidoId = crypto.randomUUID(); s.enviado = ''; s.cobrado = ''; c.mostrada = '';
           if (s.fechado === 'confirmado') c.pedido = Bot.nova().pedido;
           s.fechado = ''; c.estado = 'bot';
         } else if (s.enviado && s.enviado === JSON.stringify(c.pedido) && !s.recusadoPelaComanda) c.estado = 'conferir'; // ainda espera a equipe
@@ -274,6 +274,7 @@ export class Conversa extends DurableObject {
     }
 
     const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c), antes = copia.msgs.length;
+    copia.cobrado = s.cobrado ?? ''; // só a cobrança que já saiu; a que espera a loja não conta
     this.abortar = new AbortController();
     try {
       await Bot.responder(copia, cfg, local ? criarPerguntarLocal(this.env, cfg) : criarPerguntar(this.env, cfg, this.abortar.signal));
@@ -286,10 +287,12 @@ export class Conversa extends DurableObject {
     if (velha()) return;
     s.falhas = 0;
     s.c = copia;
-    const falas = copia.msgs.slice(antes).flatMap(m => m.tipo === 'cardapio' ? m.fotos.map(f => ({ imagem: `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg` })) : [{ texto: m.texto }]);
+    const falas = copia.msgs.slice(antes).flatMap(m => m.tipo === 'cardapio' ? m.fotos.map(f => ({ imagem: `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg` })) : [{ texto: m.texto, ...(m.tipo === 'pix' && { pix: true }) }]);
 
     if (copia.estado === 'atendente') { this.#mandar(...falas); return this.#pessoa(copia.motivo); }
     const v = Bot.validar(copia.pedido, cfg), pedido = JSON.stringify(copia.pedido);
+    // O cliente repetiu o "sim" enquanto a loja não respondeu: a cobrança que já está esperando sai depois.
+    if (s.retida && pedido === s.enviado && falas.some(f => f.pix)) { copia.msgs.length = antes; return; }
     // Vai à comanda quando o cliente confirma, e de novo se ele mudar algo depois (até o pagamento).
     if (copia.estado !== 'conferir' || !v.completo || pedido === s.enviado) return this.#mandar(...falas);
     this.#aComanda(falas, v.total);

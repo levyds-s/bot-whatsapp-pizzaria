@@ -194,6 +194,15 @@ const testes = {
     t.respostas.push(R(), R({ clienteConfirmou: true }), R({ clienteConfirmou: true })); await t.meta('no pix'); await espera(900); await t.meta('sim');
     const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => t.disse('Chave Pix: *loja@pix*'), 'pix');
   },
+  'cobrança Pix: sai sozinha, depois da loja, e um "sim" repetido não adianta nem duplica': [{ CHAVE_PIX: 'loja@exemplo.com', AVISAR_MS: '60000' }, async t => {
+    const codigos = () => t.saiu.filter(m => m.text?.body.startsWith('000201'));
+    await fechar(t); const p = await t.pega('/bot/pedido');
+    t.respostas.push(R({ clienteConfirmou: true })); const n = t.claude.length; await t.meta('sim'); await ate(() => t.claude.length > n, 'pensou'); await espera(500);
+    assert(!t.disse('pedido anotado')); assert.equal(codigos().length, 0);
+    await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => codigos().length, 'código');
+    assert(codigos()[0].text.body.includes('540532.00')); assert(t.saiu.indexOf(t.disse('pedido anotado')) < t.saiu.indexOf(codigos()[0]));
+    t.respostas.push(R({ resposta: 'Por nada!', clienteConfirmou: true })); await t.meta('obrigado'); await ate(() => t.disse('Por nada!'), 'resposta'); await espera(300); assert.equal(codigos().length, 1);
+  }],
   'app: comprovante abre com a chave, e encerrar tira a conversa': async t => {
     t.respostas.push(R({ resposta: 'Vi!' })); await t.meta({ type: 'image', image: { id: 'foto1', mime_type: 'image/jpeg' } }, { id: 'wamid.1=' });
     await ate(() => t.disse('Vi!'), 'resposta'); const v = await t.conversa(); assert.equal(v.msgs[0].midia, 'image/jpeg'); assert(!JSON.stringify(v).includes('foto1'));
