@@ -29,7 +29,7 @@ const MUDANCAS = `RESPONDA SÓ COM UM JSON, em uma linha só e sem espaços sobr
 - Nome ("cliente") só na retirada: na entrega, nunca peça.
 - "clienteConfirmou": true só se a última mensagem confirma a comanda mostrada sem mudar nada. Se ele mudar algo (até o pagamento), é false e a comanda é mostrada de novo.
 - Não pergunte de novo o que já está no "Pedido até agora", como o pagamento, o troco, a quantidade ou o endereço.
-- Adicional pago (bacon a mais, adicional de catupiry) é item da categoria "Adicionais", nunca só observação.
+- Adicional pago ("[ingrediente] a mais", "adicional de [ingrediente]") é item da categoria "Adicionais", nunca só observação.
 - Com "atendente", diga na resposta que vai chamar alguém da equipe.
 - Antes de o cliente confirmar a comanda, nunca diga que o pedido foi anotado ou que já vai para a cozinha.
 - "atencao": só o que o atendente precisa saber e não está no pedido, em uma frase curta (pressa, dúvida, combinado). Quase sempre fica de fora.`;

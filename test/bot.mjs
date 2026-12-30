@@ -61,6 +61,18 @@ await t('mensagem simples responde na hora, sem a IA',async()=>{
   for(const x of ['oi quero uma calabresa g','cardápio de pizzas','quanto é a calabresa?','quanto é a calabresa g e o bauru','quanto é a entrega?','quanto é a pizza','boa noite, tem pastel?','manda o cardápio e 2 bauru','sim','pix'])assert(await usa(conv(x))>0,x);
   assert(await usa(conv('oi'),{hora:'15:00',dia:'sexta-feira'})>0);assert(await usa(conv('quanto é o bauru?'),{falta:'bauru'})>0);
   const o=conv('oi');await usa(o);o.msgs.push({de:'cliente',texto:'oi'});assert(await usa(o)>0)});
+await t('adicional que ninguém pediu não é cobrado',async()=>{
+  const m=(...a)=>P({itens:[{nome:'Mista',tamanho:'G',qtd:1,borda:'cheddar'},...a.map(nome=>({nome,categoria:'Adicionais',qtd:1}))]});
+  const c=conv('uma mista grande','e coloca borda de cheddar'),f=fila(R({pedido:m('Bacon')}),R({pedido:m()}));await responder(c,{},f);assert.equal(f.n,2);assert(!c.msgs.at(-1).texto.includes('Bacon'));assert.equal(c.pedido.itens.length,1);
+  for(const [fala,nome] of [['mista com bacon','Bacon'],['põe beicon','Bacon'],['com catupiri a mais','Catupiry'],['mais 2 ovos','Ovo'],['extra de mussarela','Queijo'],['com carne a mais','Carne de sol'],['batata palha','Batata palha']]){const d=conv(fala),g=fila(R({pedido:m(nome)}));await responder(d,{},g);assert.equal(g.n,1,fala);assert.equal(d.pedido.itens.length,2)}
+  const e=conv('uma mista');e.msgs.push({de:'bot',texto:'Quer pôr bacon?'},{de:'cliente',texto:'quero'});const h=fila(R({pedido:m('Bacon')}));await responder(e,{},h);assert.equal(h.n,1)});
+await t('adicional que já é item sai da observação',async()=>{
+  const x=(obs,o='',...mais)=>P({itens:[{nome:'X-Burguer',qtd:1,obs},{nome:'Ovo',categoria:'Adicionais',qtd:1,obs:o},...mais]});
+  for(const [p,fica] of [[x('com mais um ovo','no X-Burguer'),''],[x('sem salada, ovo a mais'),'sem salada'],[x('sem ovo'),'sem ovo'],[x('ovo bem passado'),'ovo bem passado'],[x('com ovo','',{nome:'Bauru',qtd:1}),'com ovo']]){const c=conv('x-burg com mais um ovo');await responder(c,{},fila(R({pedido:p})));assert.equal(c.pedido.itens[0].obs,fica);assert.equal(c.pedido.itens[1].nome,'Ovo')}});
+await t('a comanda não pede para conferir duas vezes',async()=>{
+  const e=conv('x');await responder(e,{},fila(R({resposta:'Confirma o pedido?'})));assert(e.msgs.at(-1).texto.includes('Total:')&&!e.msgs.at(-1).texto.includes('Tudo certo?'));
+  const c=conv('x');await responder(c,{},fila(R({resposta:'Confere se o pedido tá certinho?\n\n[[COMANDA]]\n\nTudo certo?'})));assert(!c.msgs.at(-1).texto.includes('Tudo certo?'));
+  const d=conv('x');await responder(d,{},fila(R({resposta:'Anotei!\n\n[[COMANDA]]\n\nTudo certo?'})));assert(d.msgs.at(-1).texto.endsWith('Tudo certo?'))});
 await t('misto-bacon é o sem carne, mesmo que a IA erre',async()=>{
   const X='X-Misto de bacon',S='Misto-bacon';for(const [fala,vem,fica] of [['um misto-bacon e um pepsi',X,S],['2 misto bacon',X,S],['um x-misto bacon',X,X],['um misto bacon com carne',X,X],['um misto bacon de 12 reais',X,X],['um pastel misto bacon',X,X],['um misto-bacon',S,S]]){
     const c=conv(fala);await responder(c,{},fila(R({pedido:P({itens:[{nome:vem,qtd:1}]})})));assert.equal(c.pedido.itens[0].nome,fica,fala);assert(c.msgs.at(-1).texto.includes('Total'),fala)}});
@@ -75,8 +87,10 @@ await t('pergunta não confirma o pedido, mesmo que a IA diga que sim',async()=>
   const abre=async()=>{const c=conv('quero');await responder(c,{},fila(R({resposta:'Anotei!'})));return c};
   const diz=async(c,texto,resposta)=>{c.msgs.push({de:'cliente',texto});const f=fila(...[1,2].map(()=>R({resposta,clienteConfirmou:true})));await responder(c,{},f);return c.msgs.at(-1).texto};
   for(const [x,y] of [['vocês já mandaram pra cozinha?','Ainda não, só vou mandar pra cozinha depois que você confirmar, viu?'],['vcs ja mandaram pra cozinha','Ainda não, só vou mandar pra cozinha depois que você confirmar.'],['demora quanto pra ficar pronto','A entrega leva até 60 minutos.'],['pode ser no pix?','Pode sim!'],['aceita cartão também?','Aceita sim.']]){
-    const c=await abre(),m=await diz(c,x,y);assert.equal(c.estado,'bot',x);assert(m.startsWith(y),m);assert(m.includes('?'),m);assert(!m.includes('anotado'));
+    const c=await abre(),m=await diz(c,x,y);assert.equal(c.estado,'bot',x);assert(m.startsWith(y),m);assert(/confirmar/.test(m),m);assert(!m.includes('anotado'));
     assert((await diz(c,'sim','Certo!')).includes('pedido anotado'),x);assert.equal(c.estado,'conferir')}
+  const e=await abre();e.msgs.push({de:'cliente',texto:'demora quanto?'});await responder(e,{},fila(R({resposta:'Até 60 minutos, viu?'})));assert.equal(e.msgs.at(-1).texto,'Até 60 minutos, viu?\n\nPosso confirmar o pedido?');
+  e.msgs.push({de:'cliente',texto:'e onde fica?'});await responder(e,{},fila(R({resposta:'No Residencial. Só falta você confirmar.'})));assert.equal(e.msgs.at(-1).texto,'No Residencial. Só falta você confirmar.');
   for(const x of ['sim','pode mandar','tá certo, pode fazer','isso mesmo, vou esperar','já pode mandar','vocês podem mandar']){const c=await abre();await diz(c,x,'Certo!');assert.equal(c.estado,'conferir',x)}
   const c=await abre();await diz(c,'sim','Certo!');const m=await diz(c,'demora muito?','Até 60 minutos.');assert.equal(c.estado,'conferir');assert.equal(m,'Até 60 minutos.')});
 await t('espera menos só quando a mensagem está completa',()=>{
