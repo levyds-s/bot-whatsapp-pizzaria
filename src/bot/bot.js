@@ -77,7 +77,9 @@ globalThis.Bot = (() => {
     const ruim = f => {
       const n = norm(f);
       if (pago && f.includes('?') && /\b(pix|cartao|credito|debito|dinheiro|pagamento|pagar|troco)\b/.test(n) && !/\b(comprovante|chave)\b/.test(n)) return true;
-      return /\b(cozinha|preparo|preparando|(enviando|mandando|mandei|enviei|encaminhei|encaminhando) (seu |o )?pedido|pedido (anotado|confirmado|enviado))\b/.test(n);
+      // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
+      if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora)\b/.test(n)) return false;
+      return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
     };
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
     return limpo.replace(/\[\[[^\]]*\]\]/g, '').trim() ? limpo : texto.trim();
