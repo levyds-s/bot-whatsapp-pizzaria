@@ -19,6 +19,7 @@ const REFORCO = `CONFIRA ANTES DE RESPONDER
 - Várias mudanças na mesma mensagem: faça todas. "A primeira", "a outra" e "o segundo" seguem a ordem do "Pedido até agora".
 - Se ele perguntou alguma coisa, a primeira frase da resposta responde a isso.
 - Um dos itens não existe: anote os outros e diga isso, sem esquecer deles.
+- Pastel sem tamanho é o médio: anote e não pergunte o tamanho.
 - Dúvida sobre um item: faça só essa pergunta e espere a resposta.
 - Nunca diga que o pedido "deve chegar em breve" nem que está perto: você não sabe.
 - Você só pode dizer que vai chamar alguém se preencher "atendente".`;
