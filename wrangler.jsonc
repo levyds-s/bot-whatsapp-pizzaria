@@ -8,12 +8,16 @@
   // Não apaga as variáveis criadas no painel. Os segredos nunca são apagados.
   "keep_vars": true,
   "vars": {
-    // "sim": sempre aberto, comando #nova e avisos de teste. Trocar para "nao" antes de atender clientes.
+    // "sim": sempre aberto, comando #nova e avisos de teste, só nos números de NUMEROS_TESTE.
     "MODO_TESTE": "sim",
+    // O número de teste da Meta. O chip da pizzaria fica de fora: lá só escrevem clientes.
+    "NUMEROS_TESTE": "1477288818791570",
     // Números (Phone number ID) que o bot atende, separados por vírgula: o de teste da Meta e o chip (88) 99618-5106.
     "NUMEROS": "1477288818791570,1576869285504860",
     // "sim": a IA local escreve só o que mudou no pedido (mais rápido). "nao": volta ao jeito anterior.
     "RESPOSTA_CURTA": "sim",
+    // "sim": o resumo do pedido só sai quando o cliente não quer mais nada. "nao": assim que souber itens e endereço.
+    "RESUMO_NO_FIM": "sim",
     // "sim": a IA local começa a pensar durante a pausa que junta as mensagens. "nao": só depois da pausa.
     "PENSAR_CEDO": "sim",
     "MODELO": "claude-opus-5-6"

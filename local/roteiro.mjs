@@ -63,7 +63,7 @@ const exemplos = arg('exemplos') ? fs.readFileSync(arg('exemplos'), 'utf8').trim
 const lista = arg('testes') ? (await import(pathToFileURL(arg('testes')).href)).default : T;
 const tempos = [], saida = [];
 for (const t of lista.filter(t => !so || so.includes(t.n))) {
-  const cfg = { dia: 'sexta-feira', hora: '20:00', cartao: '1,00', falta: '', ...t.cfg }, c = Bot.nova(), erros = [];
+  const cfg = { dia: 'sexta-feira', hora: '20:00', cartao: '1,00', falta: '', resumoNoFim: process.argv.includes('--resumo-no-fim'), ...t.cfg }, c = Bot.nova(), erros = [];
   t.inicio?.(c); // conversa que já começou, como depois do pedido confirmado
   const perguntar = criarPerguntar({ url, modelo, cfg, tempos, exemplos, curto: process.argv.includes('--curto'), mudancas: process.argv.includes('--mudancas') });
   const dizer = async textos => { for (const x of [textos].flat()) c.msgs.push({ de: 'cliente', texto: x }); await Bot.responder(c, cfg, perguntar); };
@@ -77,6 +77,7 @@ for (const t of lista.filter(t => !so || so.includes(t.n))) {
       if (espera != null && v.erros.length) erros.push(v.erros.join('; '));
     }
     if (t.ok && !t.ok(c)) erros.push('não fez o que o teste pede');
+    if (cfg.resumoNoFim && !c.viu && c.pedido.itens.length && t.sim !== false && c.estado === 'bot') await dizer('só isso');
     if (t.total != null && t.sim !== false && c.estado === 'bot') await dizer('sim');
     const estado = t.estado ?? (t.sim === false ? null : 'conferir');
     if (estado && c.estado !== estado) erros.push(`terminou em "${c.estado}", esperado "${estado}"${c.motivo ? ` (${c.motivo})` : ''}`);

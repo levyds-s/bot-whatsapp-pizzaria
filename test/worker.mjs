@@ -98,6 +98,13 @@ const testes = {
     const { corpo } = await t.pega('/bot/pedido');
     assert.equal(corpo.total, 3100); assert.equal(corpo.pedido.pagamento, 'dinheiro'); assert(corpo.pedido.obs.startsWith('PAGA NA RETIRADA')); assert(corpo.resumo.includes('confirmou'));
   },
+  'pagamento dividido chega à comanda escrito na observação e só a parte do Pix é cobrada': async t => {
+    t.respostas.push(R({ pedido: pedido() }));
+    await t.meta('calabresa G, rua A 10, 20 no pix e o resto em dinheiro, troco pra 50'); await ate(() => t.disse('R$ 20,00 no Pix e R$ 12,00 em dinheiro (troco para R$ 50,00)'), 'comanda'); await t.meta('sim');
+    const { corpo } = await t.pega('/bot/pedido');
+    assert.equal(corpo.total, 3200); assert.equal(corpo.pedido.pagamento, 'pix'); assert(corpo.pedido.obs.startsWith('PAGAMENTO DIVIDIDO: R$ 20,00 no Pix e R$ 12,00 em dinheiro (troco para R$ 50,00)'), corpo.pedido.obs);
+    assert.deepEqual(corpo.pedido.pagamentos, [{ forma: 'pix', valor: 2000 }, { forma: 'dinheiro', valor: 1200, troco: 5000 }]); assert(!('divide' in corpo.pedido));
+  },
   'áudio que falha pede para escrever': async t => {
     t.audioFalha = true; t.respostas.push(R({ resposta: 'Pode escrever?', pedido: pedido({ itens: [] }) }));
     await t.meta(audio); await ate(() => t.disse('Pode escrever?'), 'pedido');
@@ -280,7 +287,7 @@ const testes = {
   'cobrança Pix: sai sozinha, depois da loja, e um "sim" repetido não adianta nem duplica': [{ CHAVE_PIX: 'loja@exemplo.com', AVISAR_MS: '60000' }, async t => {
     const codigos = () => t.saiu.filter(m => m.interactive);
     await fechar(t); const p = await t.pega('/bot/pedido');
-    t.respostas.push(R({ clienteConfirmou: true })); const n = t.claude.length; await t.meta('sim'); await ate(() => t.claude.length > n, 'pensou'); await espera(500);
+    const n = t.claude.length; await t.meta('sim'); await espera(1200); assert.equal(t.claude.length, n); // nem resposta, nem IA
     assert(!t.disse('pedido anotado')); assert.equal(codigos().length, 0);
     await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => codigos().length, 'código');
     const cartao = codigos()[0].interactive, x = cartao.action.parameters;
@@ -320,6 +327,19 @@ const testes = {
   'fora do modo de teste, #pedido é conversa comum': [{ MODO_TESTE: 'nao' }, async t => {
     t.respostas.push(R({ resposta: 'Oi', pedido: pedido({ itens: [] }) })); await t.meta('#pedido'); await ate(() => t.disse('Oi'), 'resposta');
     assert(!(await t.pc()).some(x => x.metodo === 'POST'));
+  }],
+  'número de clientes: sem avisos de teste, sem #nova e no horário da casa': [{ NUMEROS: NUM + ',222', NUMEROS_TESTE: NUM }, async t => {
+    const nada = () => R({ resposta: 'Oi', atendente: 'pediu alguém', pedido: pedido({ itens: [] }) });
+    t.respostas.push(nada(), nada()); await t.meta('#nova', { numero: '222' }); await ate(() => t.disse('Oi'), 'resposta'); await espera(400);
+    assert(!t.saiu.some(m => m.text?.body.includes('[teste]'))); assert(!t.claude[0].system[1].text.includes('sexta-feira, 20:00'));
+    await t.meta('#nova'); await ate(() => t.disse('[teste] Conversa nova'), 'número de teste');
+  }],
+  'Pix sem comprovante: um lembrete só, e nenhum para quem mandou': [{ CHAVE_PIX: 'a@b.co', LEMBRAR_MS: '1500' }, async t => {
+    const recebe = async () => { await fechar(t); const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }]); await ate(() => t.disse('pedido anotado'), 'anotado'); };
+    const lembretes = () => t.saiu.filter(m => m.text?.body.includes('só falta o comprovante')).length;
+    await recebe(); await ate(() => lembretes(), 'lembrete', 5000); await espera(2000); assert.equal(lembretes(), 1);
+    t.saiu.length = 0; await t.meta('#nova'); await recebe(); await t.meta({ type: 'image', image: { id: 'f', mime_type: 'image/jpeg' } });
+    await ate(() => t.disse('confere o comprovante'), 'recebi'); await espera(2200); assert.equal(lembretes(), 0);
   }],
   'IA local: só com a chave, responde pelo computador e não usa o Claude': [{ IA_KEY: 'i' }, async t => {
     const ligar = chave => t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer ' + chave } });

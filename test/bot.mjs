@@ -85,7 +85,7 @@ await t('mensagem simples responde na hora, sem a IA',async()=>{
   assert(await usa(conv('estão abertos?'),{...aberto,extra:'- Hoje fecha às 20h'})>0);assert.equal(await usa(conv('estão abertos?'),{...aberto,extra:'- música ao vivo'}),0);
   for(const x of ['oi quero uma calabresa g','cardápio de pizzas','quanto é a calabresa?','quanto é a calabresa g e o bauru','quanto é a entrega?','quanto é a pizza','boa noite, tem pastel?','manda o cardápio e 2 bauru','sim','pix'])assert(await usa(conv(x))>0,x);
   assert(await usa(conv('oi'),{hora:'15:00',dia:'sexta-feira'})>0);assert(await usa(conv('quanto é o bauru?'),{falta:'bauru'})>0);
-  const o=conv('oi');await usa(o);o.msgs.push({de:'cliente',texto:'oi'});assert(await usa(o)>0)});
+  const o=conv('oi');await usa(o);o.msgs.push({de:'cliente',texto:'boa noite'});assert.equal(await usa(o),0);assert(!o.msgs.at(-1).texto.includes('Boa noite')&&!o.msgs.at(-1).texto.includes('Que bom'));o.msgs.push({de:'cliente',texto:'tudo bem?'});assert(await usa(o)>0);const q=conv('Oi, quero fazer um pedido');assert.equal(await usa(q),0);assert(/pedido|querer/.test(q.msgs.at(-1).texto))});
 await t('adicional que ninguém pediu não é cobrado',async()=>{
   const m=(...a)=>P({itens:[{nome:'Mista',tamanho:'G',qtd:1,borda:'cheddar'},...a.map(nome=>({nome,categoria:'Adicionais',qtd:1}))]});
   const c=conv('uma mista grande','e coloca borda de cheddar'),f=fila(R({pedido:m('Bacon')}),R({pedido:m()}));await responder(c,{},f);assert.equal(f.n,2);assert(!c.msgs.at(-1).texto.includes('Bacon'));assert.equal(c.pedido.itens.length,1);
@@ -251,4 +251,93 @@ await t('adicional na observação é corrigido; sim não muda a comanda; cartã
   const e=conv('desconto?');await responder(e,{},fila(R({resposta:'Vou ver isso.',atendente:'desconto'})));assert(e.msgs.at(-1).texto.includes('equipe'))});
 await t('tira pergunta de pagamento já dito e cozinha antes do sim',async()=>{const c=conv('2 bauru, pix');await responder(c,{},fila(R({resposta:'Anotei! Já estou enviando para a cozinha. Vai ser por Pix mesmo?[[COMANDA]]Tudo certo?'})));const x=c.msgs.at(-1).texto;assert(!x.includes('cozinha'));assert(!x.includes('Pix mesmo'));assert(x.startsWith('Anotei!'));assert(x.includes('Seu pedido'));assert(x.includes('Tudo certo?'))});
 await t('frases de preparo que valem ficam',async()=>{for(const [frase,fica] of [['O preparo começa assim que você mandar o comprovante.',true],['Leva até 60 minutos, contando o preparo.',true],['Vai para a cozinha depois que você confirmar?',true],['Já mandei para a cozinha.',false],['Seu pedido já está em preparo.',false],['Estou enviando seu pedido.',false]]){const c=conv('quanto tempo leva o preparo?');await responder(c,{},fila(R({resposta:'Certo! '+frase,pedido:P({pagamento:null})})));assert.equal(c.msgs.at(-1).texto.includes(frase),fica,frase)}});
+// ---- Casos tirados das conversas do primeiro dia com clientes (sem os dados deles) ----
+{
+const RQ='Residencial Raquel de Queiroz',E={cliente:'',endereco:'Rua 9, 120',bairro:RQ},vz={...E,endereco:'',bairro:'',tipo:null,pagamento:null};
+const vai=async(c,f,...rs)=>{c.msgs.push({de:'cliente',...(typeof f==='string'?{texto:f}:f)});const n=c.msgs.length,q=fila(...rs.map(r=>R({pedido:c.pedido,...r})));await responder(c,{cartao:'1,00',...PIX},q);return Object.assign(new String(c.msgs.slice(n).map(m=>m.texto).join('|')),{n:q.n})};
+const X=(o={})=>P({...E,itens:[{nome:'X-Egg',qtd:1}],...o});
+await t('refrigerante por tamanho sai do cardápio, sem a IA',async()=>{
+  for(const [f,tem,nao] of [['Qual é os refrigerante que vocês têm de 2 l',['Coca-cola','Cajuína'],['Guaraná','Laranja']],['quais refri de 1 litro tem?',['Guaraná','Pepsi','Cajuína Laranja'],[]],['tem refrigerante de lata?',['Coca-cola','Guaraná'],['Cajuína']]]){const c=nova(),x=await vai(c,f);assert.equal(x.n,0,f);for(const y of tem)assert(x.includes(y),x);for(const y of nao)assert(!x.includes(y),x)}
+  const x=await vai(nova(),'tem o que pra beber?',{resposta:'Temos Coca-cola 2L, Guaraná 2L, Cajuína 2L e Cajuína Laranja 2L. 🥤\n\nQual você quer?',pedido:X(vz)});assert(!x.includes('Guaraná')&&!x.includes('Laranja')&&x.includes('Cajuína e Coca-cola')&&x.includes('Qual você quer?'),x);
+  for(const y of ['Guaraná 2L não temos, só de 1 litro.','Temos Guaraná 1L e Coca-cola lata.','A Cajuína Laranja 1L é ótima.'])assert((await vai(nova(),'me diz das bebidas',{resposta:y,pedido:X(vz)})).includes(y),y)});
+await t('pizzas citadas com o preço errado são corrigidas',async()=>{
+  const c=nova(),x=await vai(c,'quero uma de 23',{resposta:'A de R$ 23,00 pode ser Calabresa, Mussarela, Bolonhesa ou Bacon. Qual sabor?',pedido:X({...vz,itens:[]})},{resposta:'Por R$ 23,00 tem Bolonhesa, Bacon e Frango. Qual sabor?',pedido:X({...vz,itens:[]})});assert.equal(x.n,2);assert(!x.includes('Calabresa'));
+  assert.equal((await vai(nova(),'quero uma de 23',{resposta:'Por R$ 23,00 tem Bolonhesa, Bacon e Frango. Qual sabor?',pedido:X({...vz,itens:[]})})).n,1)});
+await t('com sabor ou tamanho em aberto, não mostra a comanda nem fecha sozinho',async()=>{
+  const piz=tam=>({nome:'Calabresa',categoria:'Pizzas',tamanho:tam,qtd:1}),q4={nome:'4 Queijos',tamanho:'G',qtd:1},c=nova();
+  let x=await vai(c,'uma calabresa e uma 4 queijos grande, rua 9 120, pix',{resposta:'Qual o tamanho da pizza de calabresa?',pedido:X({itens:[piz('M'),q4]})});assert(!x.includes('Total'),x);assert.equal(c.estado,'bot');
+  x=await vai(c,'G',{resposta:'Certo!',pedido:X({itens:[piz('G'),q4]})});assert(x.includes('Total')&&x.endsWith('Tudo certo?'),x);assert.equal(c.estado,'bot');await vai(c,'sim');assert.equal(c.estado,'conferir');
+  const d=nova(),coca={nome:'Coca-Cola 2L',qtd:1};x=await vai(d,'uma coca 2 litros e uma pizza, rua 9 120, troco pra 100',{resposta:'Qual sabor de pizza você quer?\n\n[[COMANDA]]',pedido:X({pagamento:'dinheiro',trocoPara:100,itens:[coca]})});assert(!x.includes('Total'),x);assert.equal(d.mostrada,'')});
+await t('repetir o troco não anuncia o pedido de novo',async()=>{
+  const p=X({pagamento:'dinheiro',trocoPara:100}),c=nova();await vai(c,'x-egg, rua 9 120, troco pra 100',{pedido:p});await vai(c,'sim');assert.equal(c.estado,'conferir');
+  const x=await vai(c,'troco pra 100',{pedido:p,clienteConfirmou:true});assert(!x.includes('Prontinho')&&x.includes('já está anotado'),x);assert.equal(c.estado,'conferir')});
+await t('pagamento dividido: valores, Pix só da parte, troco só do dinheiro',async()=>{
+  const F={cartao:'1,00',...PIX},diz=async(c,f,o={})=>{const n=c.msgs.length+1;c.msgs.push({de:'cliente',texto:f});await responder(c,F,fila(...[1,2].map(()=>R({pedido:c.pedido,...o}))));return c.msgs.slice(n).map(m=>m.texto).join('|')};
+  // [fala, partes esperadas] com x-egg entregue: R$ 12,00, ou R$ 13,00 com cartão
+  for(const [f,...e] of [['metade no pix e metade no dinheiro, sem troco','R$ 6,00 no Pix e R$ 6,00 em dinheiro'],['5 vai ser no pix e 7 vai ser no cartão','R$ 5,00 no Pix e R$ 8,00 no cartão'],['no pix 5 e no dinheiro 7, sem troco','R$ 5,00 no Pix e R$ 7,00 em dinheiro'],['7,50 no pix e o resto no débito','R$ 7,50 no Pix e R$ 5,50 no cartão de débito'],['5 no pix e o resto em dinheiro, troco pra 10','R$ 5,00 no Pix e R$ 7,00 em dinheiro (troco para R$ 10,00)']]){
+    const c=nova(),x=await diz(c,'x-egg, rua 9 120. '+f,{pedido:X()});assert(x.includes(e[0])&&x.includes('Tudo certo?'),f+': '+x);assert(!x.includes('br.gov'))}
+  for(const itens of [[{nome:'X-Egg',qtd:5},{nome:'X-Egg',qtd:7}],[{nome:'X-Egg',qtd:7}]]){const c=nova(),x=await diz(c,'x-egg pra rua 9 120. 5 vai ser no pix e 7 vai ser no cartão',{pedido:X({itens})});assert(x.includes('1x X-Egg')&&x.includes('R$ 13,00'),x);assert.equal(c.pedido.itens.length,1)}
+  for(const f of ['2 x-egg no pix','2 x-egg, no pix','2 x-egg e pago no pix','2 x-egg pix','2 x-egg no dinheiro','quero 2 x-egg no cartão','2 x-egg no pix e 1 coca no dinheiro','2 x-egg. metade no pix e metade no cartão']){const c=nova();await diz(c,f,{pedido:X({itens:[{nome:'X-Egg',qtd:2}]})});assert.equal(c.pedido.itens[0].qtd,2,f);assert.equal(!!c.pedido.divide,f.includes('metade'),f)}
+  {const c=nova();await diz(c,'5 x-egg pra rua 9 120. 5 no pix e o resto no cartão',{pedido:X({itens:[{nome:'X-Egg',qtd:5}]})});assert.equal(c.pedido.itens[0].qtd,5)}
+  let c=nova(),x=await diz(c,'x-egg, rua 9 120. uma parte no pix e outra no dinheiro',{pedido:X()});assert(x.includes('R$ 12,00')&&x.includes('Quanto vai ser no Pix e quanto em dinheiro?'),x);
+  x=await diz(c,'5 no pix',{pedido:X({trocoPara:7})});assert(x.includes('troco?')&&!x.includes('troco para'),x);x=await diz(c,'não');assert(x.includes('R$ 5,00 no Pix e R$ 7,00 em dinheiro')&&!x.includes('troco para'),x);
+  assert.equal(c.estado,'conferir');const pix=c.msgs.find(m=>m.tipo==='pix');assert.equal(pix.pix.total,500);assert(pix.texto.includes('54045.00'),pix.texto);assert(x.includes('R$ 12,00'),x);
+  c=nova();x=await diz(c,'x-egg, rua 9 120. 5 no pix e 20 no cartão',{pedido:X()});assert(x.includes('Quanto vai ser'),x);x=await diz(c,'5 no pix');assert(x.includes('R$ 5,00 no Pix e R$ 8,00 no cartão'),x);
+  x=await diz(c,'melhor tudo no pix',{pedido:X()});assert(!c.pedido.divide&&c.pedido.pagamento==='pix',x);
+  c=nova();x=await diz(c,'x-egg, rua 9 120. dá pra dividir o pagamento?',{pedido:X({pagamento:null})});assert(x.includes('Quanto vai ser em cada uma'),x);x=await diz(c,'5 no pix e o resto no cartão');assert(x.includes('R$ 8,00 no cartão'),x);
+  c=nova();await diz(c,'x-egg rua 9 120. 5 no pix, 6 no cartão e 1 real em espécie',{pedido:X()});assert.equal(c.estado,'atendente');
+  for(const f of ['x-egg, rua 9 120 pix','x-egg rua 9 120, troco pra 50 dinheiro','rua 9 120 pix ou cartão']){const c=nova();await vai(c,f,{pedido:X()});assert.equal(c.estado,'bot',f);assert(!c.pedido.divide,f)}});
+await t('quadra dita depois entra no endereço',async()=>{
+  const c=nova();await vai(c,'x-egg, rua 9 120',{pedido:X({endereco:'Rua 9, 120',pagamento:null})});const x=await vai(c,'Quadra i',{resposta:'Anotado a quadra também!'});assert.equal(c.pedido.endereco,'Rua 9, 120, quadra I');assert(x.includes('quadra I'),x);
+  for(const [f,e] of [['rua 9, quadra h, 120','Rua 9, Quadra H, 120'],['rua 9 120, perto da quadra de esportes','Rua 9, 120']]){const d=nova();await vai(d,'x-egg pix '+f,{pedido:X({endereco:e})});assert.equal(d.pedido.endereco,e)}});
+await t('"meu marido paga aí": pergunta se leva ou se entrega; "ele vem buscar?" "sim" é retirada',async()=>{
+  const it=[{nome:'Exagerado',qtd:1}],abre=async()=>{const c=nova();await vai(c,'quero um exagerado',{resposta:'Qual o endereço?',pedido:X({...vz,itens:it})});const x=await vai(c,'o meu marido vai pagar aí viu',{resposta:'Só preciso do seu endereço.',pedido:X({...vz,tipo:'entrega',itens:it})});assert(x.includes('já leva o pedido, ou é para entregar?')&&!x.includes('endereço'),x);return c};
+  for(const f of ['ele já leva','vai buscar','leva']){const c=await abre();await vai(c,f,{resposta:'Certo! Qual o endereço?',pedido:X({...vz,itens:it})});assert.equal(c.pedido.tipo,'retirada',f);assert(c.msgs.at(-1).texto.includes('nome')&&!c.msgs.at(-1).texto.includes('endereço'));
+    c.msgs.push({de:'atendente',texto:'Qual o nome, por gentileza'});const y=await vai(c,'Ana',{resposta:'Certo!'});assert.equal(c.pedido.cliente,'Ana');assert(y.includes('Total: R$ 18,00')&&!y.includes('com a entrega'),y)}
+  for(const f of ['é pra entregar','entrega na rua 9 120','não, só vai pagar']){const c=await abre();await vai(c,f,{resposta:'Certo!',pedido:X({pagamento:null,itens:it})});assert.equal(c.pedido.tipo,'entrega',f);assert(c.pedido.obs.includes('pagar na pizzaria'))}
+  const d=nova();await vai(d,'quero um exagerado',{resposta:'Qual o endereço?',pedido:X({...vz,itens:it})});d.msgs.push({de:'atendente',texto:'Ele vem buscar, isso?'});await vai(d,'Sim',{resposta:'Certo!',pedido:X({...vz,tipo:'entrega',endereco:RQ,bairro:RQ,itens:it})});assert.equal(d.pedido.tipo,'retirada');assert.equal(d.pedido.endereco,'');
+  const e=nova();await vai(e,'x-egg',{resposta:'Qual o endereço?',pedido:X(vz)});await vai(e,'minha mãe vai pagar aqui em casa, rua 9 120',{pedido:X({pagamento:null})});assert.equal(e.pedido.tipo,'entrega')});
+await t('nome do bairro não serve de endereço',async()=>{const c=nova(),x=await vai(c,'x-egg no pix',{resposta:'Anotei!',pedido:X({endereco:RQ})});assert(!x.includes('com a entrega')&&x.includes('rua e o número'),x)});
+await t('o que a equipe combinou vale: "pode ser" fecha sem perguntar de novo',async()=>{
+  const pao=(nome,obs='')=>X({itens:[{nome,qtd:1,obs}]}),c=nova();await vai(c,'pãozinho de carne de sol, rua 9 120, pix',{pedido:pao('Pão recheado carne de sol')});await vai(c,'sim');Object.assign(c,{estado:'cozinha',confirmado:Date.now(),numero:9});
+  c.msgs.push({de:'atendente',texto:'Só vou ter um pãozinho misto, desculpa o imprevisto'});const x=await vai(c,'pode ser',{resposta:'Certo! Quer mais alguma coisa?',pedido:pao('Pão recheado misto','sem carne de sol')});assert.equal(c.estado,'conferir');assert(!x.includes('Tudo certo?'),x);assert.equal(c.pedido.itens[0].obs,'')});
+await t('"certo" e "beleza" depois do pedido ficam sem resposta; "obrigado" e pergunta não',async()=>{
+  const c=nova();await vai(c,'x-egg, rua 9 120, pix',{pedido:X()});await vai(c,'sim');
+  for(const f of ['ok','tá bom'])assert.equal(String(await vai(c,f)),'',f);Object.assign(c,{estado:'cozinha',confirmado:Date.now(),numero:9});c.msgs.push({de:'bot',texto:'Pedido confirmado!'});
+  for(const f of ['Certo','Beleza','ok 👍'])assert.equal(String(await vai(c,f)),'',f);assert((await vai(c,'obrigado')).includes('Por nada'));assert.equal(c.estado,'cozinha')});
+await t('"pastel especial" é o Residencial; de outro sabor não entra',async()=>{
+  const it=nome=>X({...vz,itens:[{nome,qtd:1}]});
+  for(const [f,vem,fica] of [['um pastel especial de frango','Pastel especial 3 queijos','Residencial frango'],['um pastel especial de carne de sol','Pastel carne de sol','Residencial carne de sol'],['um pastel especial de 3 queijos','Pastel especial 3 queijos','Pastel especial 3 queijos'],['um pastel especial de frango','Residencial frango','Residencial frango']]){const c=nova();await vai(c,f,{pedido:it(vem)},{pedido:it(vem)});assert.deepEqual(c.pedido.itens.map(i=>i.nome),[fica],f);assert.equal(c.estado,'bot')}
+  const c=nova(),x=await vai(c,'um pão de frango',{resposta:'Anotei o de 3 queijos!',pedido:it('Pão recheado 3 queijos')},{resposta:'Qual você quer?',pedido:it('Pão recheado 3 queijos')});assert.equal(x.n,2);assert.equal(c.pedido.itens.length,0);
+  assert.equal((await vai(nova(),'um pastel de frango',{resposta:'Anotei!',pedido:it('Pastel mineiro frango')})).n,1)});
+await t('resumo só quando o cliente não quer mais nada',async()=>{
+  const F={resumoNoFim:true},v2=async(c,f,...rs)=>{c.msgs.push({de:'cliente',texto:f});const n=c.msgs.length,q=fila(...rs.map(r=>R({pedido:c.pedido,...r})));await responder(c,{cartao:'1,00',...PIX,...F},q);return Object.assign(new String(c.msgs.slice(n).map(m=>m.texto).join('|')),{n:q.n})};
+  const egg={nome:'X-Egg',qtd:1},coca={nome:'Coca-Cola 1L',qtd:1},c=nova();
+  let x=await v2(c,'um x-egg',{resposta:'Boa pedida! O total fica em [[TOTAL]].\n\nQual o endereço?',pedido:X(vz)});assert(!/total/i.test(x)&&x.includes('Qual o endereço?'),x);
+  x=await v2(c,'rua 9 120',{resposta:'Anotei!\n\n[[COMANDA]]\n\nTudo certo?',pedido:X({pagamento:null})});assert(!/Total|Tudo certo/.test(x)&&x.includes('mais alguma coisa?')&&x.includes('Pix, cartão ou dinheiro?'),x);
+  x=await v2(c,'e uma coca de 1 litro',{resposta:'Coloquei a coca.',pedido:X({pagamento:null,itens:[egg,coca]})});assert(!/Total|Pix/.test(x)&&x.endsWith('Mais alguma coisa?'),x);
+  x=await v2(c,'pix');assert.equal(x.n,0);assert(x.includes('Total: R$ 22,00')&&x.endsWith('Tudo certo?'),x);assert.equal(c.estado,'bot');
+  await v2(c,'sim');assert.equal(c.estado,'conferir');
+  const d=nova();x=await v2(d,'um x-egg, rua 9 120, pix',{pedido:X()});assert(!/Total/.test(x)&&x.endsWith('mais alguma coisa?'),x);x=await v2(d,'só isso');assert.equal(x.n,0);assert(x.includes('Total: R$ 12,00'),x);
+  const e=nova();x=await v2(e,'só um x-egg mesmo, só isso. rua 9 120, pix',{pedido:X()});assert(x.includes('Total'),x);
+  const g=nova();await v2(g,'um x-egg, rua 9 120, pix',{pedido:X()});x=await v2(g,'sim',{resposta:'O que mais?'});assert(!/Total/.test(x),x);x=await v2(g,'quanto deu?',{resposta:'Por enquanto, [[TOTAL]].'});assert(x.includes('R$ 12,00')&&!x.includes('Seu pedido'),x);
+  const h=nova();await v2(h,'um x-egg, rua 9 120',{pedido:X({pagamento:null})});x=await v2(h,'não',{resposta:'Certo!'});assert(!/Total/.test(x)&&x.includes('Pix, cartão ou dinheiro?')&&!x.includes('mais alguma'),x);x=await v2(h,'pix',{resposta:'Certo!',pedido:X()});assert(x.includes('Total: R$ 12,00'),x);
+  assert(Bot.regras(F).includes('resumo final')&&!Bot.regras({}).includes('resumo final'))});
+await t('uma pergunta por vez, sem repetir nem prometer',async()=>{
+  const F={resumoNoFim:true},v2=async(c,f,r)=>{c.msgs.push({de:'cliente',texto:f});const n=c.msgs.length;await responder(c,{cartao:'1,00',...PIX,...F},fila(R({pedido:c.pedido,...r})));return c.msgs.slice(n).map(m=>m.texto).join('|')};
+  let c=nova(),x=await v2(c,'um pastel, rua 9 120, pix',{resposta:'Você quer o pastel médio ou o Residencial?\n\nVai querer mais alguma coisa?',pedido:X({itens:[{nome:'Pastel frango',qtd:1}]})});assert(x.endsWith('Residencial?')&&!x.includes('mais alguma'),x);
+  c=nova();x=await v2(c,'coca lata e uma pizza, rua 9 120',{resposta:'Só falta me falar o sabor e o tamanho da pizza.\nVai querer mais alguma coisa?',pedido:X({pagamento:null})});assert(!x.includes('mais alguma'),x);
+  c=nova();x=await v2(c,'x-egg, rua 9 120',{resposta:'Já deixei seu lanche separado aqui! Anotei.\n\nSó falta me dizer a forma de pagamento. O endereço é rua 9 120?',pedido:X({pagamento:null})});assert(!/separado|falta|endereço/.test(x)&&x.split('?').length===4,x);
+  c=nova();x=await v2(c,'x-egg, rua 9 120, troco pra 50',{resposta:'Anotei! É no Pix?',pedido:X({pagamento:null,trocoPara:50})});assert.equal(c.pedido.pagamento,'dinheiro');assert(!x.includes('Pix'),x);
+  c=nova();x=await v2(c,'x-egg, rua 9 120',{resposta:'Confere na comanda abaixo:\n\n[[COMANDA]]\n\nQual o seu endereço e o nome da rua?',pedido:X()});assert(!/abaixo|endereço/.test(x)&&x.endsWith('mais alguma coisa?'),x);
+  c=nova();c.msgs.push({de:'bot',texto:'Me manda seu pedido, o endereço e como prefere pagar.'});x=await v2(c,'um x-egg',{resposta:'Anotei! Qual o endereço? Vai pagar no Pix ou cartão?',pedido:X({...vz,itens:[{nome:'X-Egg',qtd:1}]})});assert(x.includes('Qual o endereço?')&&!x.includes('Pix'),x);
+  c=nova();x=await v2(c,'x-egg, rua 9 120, pix',{resposta:'X-Egg anotado!\nComo vai ser a entrega, me passa o seu nome e o bairro, por favor.',pedido:X()});assert(!x.includes('nome')&&x.includes('mais alguma coisa?'),x);
+  c=nova();x=await v2(c,'uma mista M, rua 9 120, pix',{resposta:'Mista de tamanho M anotada, viu? Já anotei seu endereço.',pedido:X({itens:[{nome:'Mista',tamanho:'M',qtd:1}]})});assert(x.endsWith('mais alguma coisa?'),x);
+  c=nova();x=await v2(c,'1 coca de 1 litro',{resposta:'Anotado a Coca-cola de 1L também, viu?',pedido:X({...vz,itens:[{nome:'Coca-Cola 1L',qtd:1}]})});assert(x.includes('Me passa a rua e o número?'),x);
+  c=nova();x=await v2(c,'eu vou querer uma pizza de 23 reais',{});assert(x.includes('Tamanho P')&&x.includes('Frango')&&!/Calabresa|Mussarela/.test(x),x);
+  c=nova();x=await v2(c,'um x-egg, tem? rua 9 120 pix',{resposta:'Tem sim![[CARDAPIO:sanduiches]]',pedido:X()});assert(!x.includes('foto'),x)});
+await t('"tá perto?" procura a situação, e o comprovante tem resposta certa',async()=>{
+  for(const f of ['Tá perto?','Já está perto','fiz o pedido às 20:00'])assert(Bot.querSituacao({...conv(f),estado:'cozinha',confirmado:Date.now(),pedido:X()}),f);
+  const c=nova();await vai(c,'x-egg, rua 9 120, pix',{pedido:X()});await vai(c,'sim');assert(!Bot.falouDoPix(c));const x=await vai(c,{texto:'[Imagem]',midia:{id:'1'}});assert.equal(x.n,0);assert(x.includes('confere o comprovante')&&!x.includes('cozinha'));assert(Bot.falouDoPix(c))});
+}
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');

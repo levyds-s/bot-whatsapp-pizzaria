@@ -65,11 +65,11 @@ O histórico fica em `src/historico.js`: um objeto com o texto de todas as conve
 
 ## Ajustes
 
-Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS`, `MODELO` e `RESPOSTA_CURTA` (`nao` volta à resposta inteira da IA local). Opcionais, no painel: `CHAVE_PIX` (como Secret) e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
+Em `wrangler.jsonc`: `MODO_TESTE`, `NUMEROS`, `MODELO` e `RESPOSTA_CURTA` (`nao` volta à resposta inteira da IA local) e `RESUMO_NO_FIM` (`nao` volta a mostrar o resumo assim que souber itens e endereço). Opcionais, no painel: `CHAVE_PIX` (como Secret) e `ACABOU` (o que acabou hoje, separado por vírgula), usados enquanto o app não mandar os dele.
 
 **Cobrança no Pix:** depois que o cliente confirma e a loja recebe o pedido, o bot manda o cartão de cobrança do WhatsApp (`order_details`), com o total e o botão de copiar o Pix. Se a Meta recusar o cartão, o código vai em texto, sozinho em uma mensagem. A documentação dela pede Pix dinâmico, de banco, e o nosso é estático, então confira com `#pix` no modo de teste. O valor vem da conta do código, nunca da IA. Se o pedido mudar, vai um código novo. A chave é a do app ou `CHAVE_PIX`; se ela não for um CPF, CNPJ, celular, e-mail ou chave aleatória válidos, o bot manda só a chave escrita. Um número de 11 dígitos que serve para CPF e celular também cai nesse caso: escreva `+55...` ou `000.000.000-00`. `PIX_NOME` e `PIX_CIDADE` (Secrets opcionais) trocam o nome e a cidade escritos no código. O bot não sabe se o dinheiro caiu: o atendente confere.
 
-Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa, `#pedido` manda um pedido falso à comanda sem usar a IA (só precisa de `COMANDA_KEY`), `#pix` manda uma cobrança de R$ 0,01 para conferir e o bot manda avisos marcados com `[teste]`. **Troque para `nao` antes de atender clientes.**
+Com `MODO_TESTE` em `sim`, a pizzaria está sempre aberta, `#nova` recomeça a conversa, `#pedido` manda um pedido falso à comanda sem usar a IA (só precisa de `COMANDA_KEY`), `#pix` manda uma cobrança de R$ 0,01 para conferir e o bot manda avisos marcados com `[teste]`. Com `NUMEROS_TESTE` preenchido, isso vale só para esses números; os outros atendem clientes de verdade, no horário da casa.
 
 ## IA local (sem custo)
 
