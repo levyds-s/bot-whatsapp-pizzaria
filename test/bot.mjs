@@ -373,5 +373,38 @@ await t('"o de sempre" e "mesmo endereço": a IA recebe o último pedido só qua
   assert((await nota('um bauru, mesmo endereço')).includes('última entrega foi: Rua 9, 120'));
   assert(!(await nota('um bauru, mesmo endereço',{cfg:{cadastro:'Rua 5, 10'}})).includes('última entrega'));
   assert(!(await nota('quero o mesmo da outra vez',{pedido:P()})).includes('último pedido'))});
+const casaR='Residencial Raquel de Queiroz',I=(nome,o={})=>({nome,qtd:1,...o});
+const ver=async(c,fala,r,cfg={})=>{c.msgs.push({de:'cliente',texto:fala});let u='';const f=async x=>{u=x.at(-1).content;return R({...r,pedido:{...r.pedido}})};const i=c.msgs.length;await responder(c,cfg,f);return {x:c.msgs.slice(i).map(m=>m.texto).join('\n'),u}};
+await t('fatos do cardápio vão prontos para a IA, só quando ele pergunta',async()=>{
+  const u=async(f,cfg)=>(await ver(nova(),f,{pedido:{}},cfg)).u;
+  let x=await u('qual pizza não tem cebola?');assert(x.includes('pizzas sem cebola: Especial (')&&x.includes('dá para tirar'),x);
+  x=await u('to com vontade de carne de sol, o que me indica');assert(x.includes('Nordestino (R$ 19,00)')&&x.includes('Maria Bonita')&&!/com carne:/.test(x),x);
+  x=await u('tem pastel de calabresa?');assert(x.includes('Residencial frango (R$ 13,00)')&&!x.includes('pizzas com'),x);
+  x=await u('tem suco de laranja?');assert(x.includes('goiaba R$ 5,00')&&x.includes('cajá'),x);
+  x=await u('tem pizza doce?');assert(x.includes('não existe pizza doce'),x);
+  x=await u('e a cajuína é quanto?');assert(x.includes('Cajuína 1L R$ 10,00')&&x.includes('Cajuína 2L R$ 14,00'),x);
+  x=await u('qual o sanduíche mais barato?');assert(x.includes('mais barato é Hambúrguer'),x);
+  x=await u('qual pizza leva bacon?',{falta:'bacon'});assert(!x.includes('Bacon (')&&x.includes('Maria Bonita'),x);
+  for(const f of ['uma pizza de calabresa G','vocês abrem amanhã?','tenho alergia a ovo, qual pizza tem ovo?'])assert(!(await u(f)).includes('FATOS'),f)});
+await t('contas são do código: dinheiro que ele tem e soma errada da IA',async()=>{
+  const itens=[I('Bauru'),I('Coca-cola lata')],p={tipo:'entrega',itens};
+  let x=(await ver(nova(),'tenho 20 reais, dá pra um bauru e uma coca lata com entrega?',{resposta:'Somam R$ 16,00.',pedido:p},{resumoNoFim:true})).x;assert(x.startsWith('Dá sim! Fica R$ 19,00'),x);
+  x=(await ver(nova(),'só tenho 15 reais, dá pra um bauru e uma coca lata?',{resposta:'Dá sim!',pedido:p})).x;assert(x.includes('faltariam R$ 4,00'),x);
+  x=(await ver(nova(),'quanto fica um bauru e uma coca lata?',{resposta:'Os dois somam R$ 16,00.',pedido:p},{resumoNoFim:true})).x;assert(x.includes('somam R$ 18,00')&&!x.includes('16'),x);
+  x=(await ver(nova(),'tenho 50 reais, o que você indica?',{resposta:'Uma Calabresa G!',pedido:{}})).x;assert(x.startsWith('Uma Calabresa'),x)});
+await t('"mais um igual sem ovo", "tc p 50", coca sem tamanho',async()=>{
+  const c=nova(),pg={tipo:'entrega',endereco:'Rua 9, 120',bairro:casaR,pagamento:'pix'};
+  await ver(c,'um x-egg',{pedido:{tipo:'entrega',itens:[I('X-Egg',{categoria:'Sanduíches'})]}});await ver(c,'e mais um igual só que sem ovo',{pedido:{itens:[I('X-Egg',{categoria:'Sanduíches'}),I('X-Misto',{categoria:'Sanduíches',obs:'sem ovo'})]}});
+  assert.deepEqual(c.pedido.itens.map(i=>[i.nome,i.obs]),[['X-Egg',''],['X-Egg','sem ovo']]);
+  const d=nova();await ver(d,'1 calabresa g p rua 9 120 tc p 50',{pedido:{...pg,pagamento:'dinheiro',trocoPara:0,itens:[I('Calabresa',{tamanho:'G'})]}});assert.equal(d.pedido.trocoPara,50);
+  const e=nova();let x=(await ver(e,'2 bauru e uma coca, rua 9 120, pix. aceita cartão?',{resposta:'Aceitamos sim!',pedido:{...pg,itens:[I('Bauru',{qtd:2}),I('Coca-cola 1L')]}})).x;assert(x.includes('Aceitamos sim!')&&x.includes('em lata, de 1 litro ou de 2 litros?'),x);assert.equal(e.pedido.itens.length,1);
+  x=(await ver(e,'a grande',{resposta:'Anotei!',pedido:{itens:[I('Bauru',{qtd:2}),I('Coca-cola 2L')]}})).x;assert.equal(e.pedido.itens.length,2);assert(!x.includes('em lata'),x);
+  for(const [f,n] of [['uma coca de 14','Coca-cola 2L'],['uma coca lata','Coca-cola lata'],['uma pepsi','Pepsi 1L'],['uma coca grande','Coca-cola 2L']]){const g=nova();await ver(g,f+', rua 9 120, pix',{pedido:{...pg,itens:[I(n)]}});assert.equal(g.pedido.itens.length,1,f)}});
+await t('a resposta diz o que anotou quando a IA não diz',async()=>{
+  const cfg={resumoNoFim:true},pg={tipo:'entrega',endereco:'Rua 9, 120',bairro:casaR,pagamento:'pix'},c=nova();
+  let x=(await ver(c,'uma calabresa M e uma mista P, rua 9 120, pix',{resposta:'Deixa eu conferir aqui...',pedido:{...pg,itens:[I('Calabresa',{tamanho:'M'}),I('Mista',{tamanho:'P'})]}},cfg)).x;assert.equal(x,'Anotei 1 Pizza Calabresa (M) e 1 Pizza Mista (P).\n\nVai querer mais alguma coisa?');
+  x=(await ver(c,'muda a primeira pra G e tira a cebola da outra',{resposta:'Mudanças feitas! 🍕',pedido:{itens:[I('Calabresa',{tamanho:'G'}),I('Mista',{tamanho:'P',obs:'sem cebola'})]}},cfg)).x;assert.equal(x,'Ficou assim: 1 Pizza Calabresa (G) e 1 Pizza Mista (P) (sem cebola).\n\nMais alguma coisa?');
+  x=(await ver(c,'e uma coca lata',{resposta:'Coca-cola lata anotada!',pedido:{itens:[...c.pedido.itens,I('Coca-cola lata')]}},cfg)).x;assert(x.startsWith('Coca-cola lata anotada!'),x);
+  x=(await ver(nova(),'2 bauru e um x-tudo, rua 9 120, pix',{resposta:'X-tudo não temos, mas o Exagerado é bem completo. Quer ele?',pedido:{...pg,itens:[I('Bauru',{qtd:2})]}},cfg)).x;assert(x.startsWith('Anotei 2 Bauru.')&&x.includes('Exagerado'),x)});
 }
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');
