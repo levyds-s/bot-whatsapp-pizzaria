@@ -288,6 +288,91 @@ globalThis.Bot = (() => {
     }
     return trocas;
   }
+  // ---- Fatos do cardápio: a IA pequena erra conta, ingrediente e preço de memória. O código procura e entrega pronto. ----
+  const partesDesc = i => String(i.desc ?? '').replace(/^.*·/, '').split(/,| e /).map(norm).filter(Boolean);
+  const GRUPOS = { Pizzas: ['pizzas', /\bpizzas?\b/], Sanduíches: ['sanduíches', /\b(?:sanduiches?|lanches?|mistos?)\b/], Pastéis: ['pastéis', /\b(?:pastel|pasteis)\b/], 'Pães e salgados': ['pães e salgados', /\b(?:pao|paes|paozinhos?|salgados?)\b/] };
+  const precoDe = i => Object.entries(i.precos).map(([t, v]) => `${t ? t + ' ' : ''}${brl(v)}`).join(', ');
+  /** O que a mensagem pergunta e o cardápio responde, para a IA não responder de cabeça. '' quando não é o caso. */
+  function fatos(c, cfg, t) {
+    const pede = /\b(?:indica\w*|suger\w*|sugest\w*|recomend\w*|vontade|gosto)\b/.test(t);
+    if (!t || t.length > 120 || !(perguntou(c) || pede)) return '';
+    const acabou = emFalta(cfg), ha = CARDAPIO.itens.filter(i => !semEstoque(acabou, i.nome)), diz = [], nomes = l => l.length > 8 ? l.map(i => i.nome).join(', ') : l.map(i => `${i.nome} (${precoDe(i)})`).join(', ');
+    const falados = Object.keys(GRUPOS).filter(g => GRUPOS[g][1].test(t)), grupos = falados.length ? falados : Object.keys(GRUPOS);
+    const todos = [...new Set(ha.filter(i => GRUPOS[i.categoria]).flatMap(partesDesc))].sort((a, b) => b.length - a.length);
+    let resto = t;
+    const citados = todos.filter(x => { const re = new RegExp(`\\b${x}s?\\b`); if (!re.test(resto)) return false; resto = resto.replace(re, ' '); return true; });
+    if (/\b(?:tem|vem|leva\w*|vai|com|sem|qual|quais|de)\b/.test(t)) for (const x of citados.slice(0, 2)) {
+      const nega = new RegExp(`\\b(?:sem|nao (?:tem|leva|levam|vem|vai|tenha))\\b (?:\\w+ ){0,2}${x}`).test(t);
+      for (const g of grupos) {
+        const l = ha.filter(i => i.categoria === g), leva = l.filter(i => partesDesc(i).includes(x)), nao = l.filter(i => !leva.includes(i)), nome = GRUPOS[g][0];
+        if (nega) diz.push(`${nao.length ? `${nome} sem ${x}: ${nomes(nao)}` : `todo item de ${nome} leva ${x}`}${g === 'Pães e salgados' || !leva.length ? '' : `; ${nao.length ? 'das outras' : 'mas'} dá para tirar, pelo mesmo preço`}`);
+        else if (leva.length) diz.push(`${nome} com ${x}: ${leva.length === l.length ? 'todos' : nomes(leva)}`);
+        else if (falados.length) diz.push(`nenhum item de ${nome} leva ${x}`);
+      }
+    }
+    if (/\bmais (?:barat|car)[oa]s?\b/.test(t)) for (const g of falados) {
+      const l = ha.filter(i => i.categoria === g).sort((a, b) => Math.min(...Object.values(a.precos)) - Math.min(...Object.values(b.precos)));
+      if (l.length) diz.push(`${GRUPOS[g][0]}: mais barato é ${l[0].nome} (${precoDe(l[0])}); mais caro é ${l.at(-1).nome} (${precoDe(l.at(-1))})`);
+    }
+    for (const [re, x] of [[/\bsucos?\b/, 'suco'], [/\bvitaminas?\b/, 'vitamina']]) if (re.test(t)) diz.push(`${x}s que existem, todos de 400 ml: ${ha.filter(i => norm(i.nome).startsWith(x)).map(i => `${i.nome.split(' ')[1]} ${precoDe(i)}`).join(', ')}`);
+    for (const x of ['coca cola', 'cajuina', 'guarana', 'pepsi']) if (new RegExp(`\\b${x.split(' ')[0]}\\b`).test(t)) diz.push(ha.filter(i => norm(i.nome).startsWith(x)).map(i => `${i.nome} ${precoDe(i)}`).join(', ') || `${x} acabou`);
+    if (/\b(?:doces?|brigadeiro|nutella|sobremesas?)\b/.test(t)) diz.push(`não existe pizza doce nem sobremesa${ha.some(i => i.nome === 'Borda chocolate') ? '; de doce, só a borda de chocolate na pizza' : ''}`);
+    return diz.length ? ` FATOS DO CARDÁPIO para esta pergunta, use só eles: ${diz.join('. ')}. Responda ao que ele perguntou citando no máximo 3 opções, com o preço.` : '';
+  }
+  // "Tenho 20 reais, dá pra um bauru e uma coca?": a conta é do código.
+  function cabeNoBolso(c, v, p, t) {
+    const tem = Number(t.match(/\b(?:tenho|to com|estou com|so com|com) (?:so |apenas |uns )?(\d{1,3})(?: reais| conto| contos| real| pila)?\b/)?.[1]) * 100;
+    if (!tem || !v.linhas.length || !perguntou(c) || !/\b(?:da|dar|daria|compr\w*|consigo|paga|cabe)\b/.test(t)) return '';
+    const casa = CARDAPIO.bairros.find(b => b.nome === CASA)?.taxa ?? 0, certo = p.tipo === 'retirada' || v.bairro, total = certo ? v.total : v.subtotal + casa, sobra = tem - total;
+    return `${sobra >= 0 ? 'Dá sim!' : `Passa um pouquinho, faltariam ${brl(-sobra)}.`} Fica ${brl(total)}${p.tipo === 'retirada' ? '' : certo ? ' com a entrega' : ` com a entrega aqui no ${CASA}; em outro bairro a taxa é outra`}.\n\n${sobra >= 0 ? 'Quer que eu anote?' : 'Quer trocar alguma coisa?'}`;
+  }
+  /** "Somam R$ 16,00" com itens que somam 18: troca pelo valor da conta. */
+  function somaCerta(texto, v, p) {
+    if (v.linhas.length < 2) return texto;
+    const ok = [v.subtotal, v.total, v.total - v.maquina, v.troco], certo = p.tipo === 'retirada' || v.bairro ? v.total : v.subtotal;
+    return texto.split(/(\n+|(?<=[.!?])\s+)/).map(f => {
+      const n = ` ${norm(f)} `, valores = lerValores(f);
+      if (valores.length !== 1 || ok.includes(valores[0]) || !/\b(?:som\w+|total|ao todo|tudo (?:da|fica|sai|junto)|juntos?)\b/.test(n)) return f;
+      if (CARDAPIO.itens.filter(i => n.includes(` ${norm(i.nome)} `)).length === 1) return f; // o preço de um item só
+      return f.replace(/R\$\s*\d+(?:,\d{1,2})?/, brl(certo));
+    }).join('');
+  }
+  // "Mais um igual, só que sem ovo": é o mesmo item. A IA trocava pelo parecido que não leva ovo.
+  const IGUAL = /\bmais (?:um|uma|dois|duas|\d+) (?:igual|iguais|dess[ea]s?|do mesmo|da mesma)\b|\boutr[oa]s? (?:igual|iguais|dess[ea]s?)\b/;
+  function mesmoItem(c, p, t) {
+    if (!IGUAL.test(t)) return p;
+    const dito = i => ` ${t} `.includes(` ${norm(i?.nome)} `), era = new Set(c.pedido.itens.map(i => norm(i.nome))), base = c.pedido.itens.findLast(i => i.categoria !== 'Adicionais') ?? p.itens.find(dito);
+    return base ? { ...p, itens: p.itens.map(i => !i?.nome || i.categoria === 'Adicionais' || era.has(norm(i.nome)) || dito(i) ? i : { ...base, qtd: i.qtd, obs: i.obs }) } : p;
+  }
+  // "tc p 50", "troco pra 50": o valor é o que está escrito.
+  function trocoDito(p, texto) {
+    const m = comCentavos(texto).match(/\b(?:troco|trocos|trco|trc|tc) (?:pra|para|pr|pa|p) (?:uns |r )?(\d+(?:v\d+)?)\b/);
+    return m && !p.divide && (!p.pagamento || p.pagamento === 'dinheiro') ? { ...p, pagamento: 'dinheiro', trocoPara: quantia(m[1]) / 100 } : p;
+  }
+  // "Uma coca" existe em lata, 1L e 2L: a IA escolhia sozinha. Pergunta uma vez por marca.
+  function refriSemTamanho(c, p, t) {
+    if (REPETE.test(t)) return [];
+    const base = n => norm(n).replace(/ (?:lata|\d+ ?l|\d+ ?ml)$/, ''), era = new Set(c.pedido.itens.map(i => norm(i.nome))), ult = c.msgs.findLast(m => m.de !== 'cliente');
+    const ditos = norm(c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join(' ')), MED = /\b(?:lat(?:a|as|inhas?)|litr(?:o|os|ao)|\d ?l|\d+ ?ml)\b/;
+    if (MED.test(ditos) || ult && MED.test(norm(ult.texto)) && !ult.tipo) return [];
+    return [...new Map(p.itens.filter(i => i && !era.has(norm(i.nome)) && MARCAS.includes(base(i.nome))).map(i => [base(i.nome), i])).entries()].flatMap(([b, i]) => {
+      const irmaos = CARDAPIO.itens.filter(x => x.categoria === 'Bebidas' && base(x.nome) === b), marca = b.split(' ')[0];
+      if (irmaos.length < 2 || !new RegExp(`\\b${marca}s?\\b`).test(t) || c.duvidas?.includes(b) || new RegExp(`\\b${marca}s?\\b (?:\\w+ ){0,2}(?:grande|pequen[ao]|maior|menor)\\b`).test(ditos)) return [];
+      if (irmaos.some(x => { const r = Object.values(x.precos)[0] / 100; return new RegExp(`\\b(?:de|por|r) ${r}\\b|\\b${r} (?:reais|real|conto)`).test(ditos); })) return [];
+      const tam = irmaos.map(x => norm(x.nome).slice(b.length + 1)).map(x => x === 'lata' ? 'em lata' : /^\dl$/.test(x) ? `de ${x[0]} litro${x[0] === '1' ? '' : 's'}` : `de ${x}`);
+      return [{ s: b, nomes: irmaos.map(x => norm(x.nome)), texto: `A ${i.nome.replace(/\s+\S+$/, '')} vai ser ${tam.slice(0, -1).join(', ')} ou ${tam.at(-1)}?`.replace(/^A Guaraná/, 'O Guaraná') }];
+    });
+  }
+  // "Mudanças feitas!" não diz o que ficou. Quando a IA não cita o que anotou, o código cita.
+  const SO_ANOTEI = /\b(?:anot\w*|registr\w*|mudancas?|feit[oa]s?|pode deixar|conferir|otim[oa] (?:escolha|pedida)|excelente|boa (?:escolha|pedida)|tudo certo|certinho|beleza|combinado|troquei|trocad[oa]|ajust\w*|mudei|invert\w*)\b/;
+  function comAnotei(texto, veio, p) {
+    const linhas = x => validar(x, {}).linhas.map(l => `${l.qtd} ${l.nome}${l.obs ? ` (${l.obs})` : ''}`), era = linhas(veio), ficou = linhas(p), novos = ficou.filter(x => !era.includes(x)), saiu = era.some(x => !ficou.includes(x));
+    const n = ` ${norm(texto)} `, cita = i => norm(i.nome).split(' ').filter(x => x.length > 3 || /\d/.test(x)).some(x => n.includes(` ${x}`)), frases = texto.split(/\n+|(?<=[.!?])\s+/).filter(f => norm(f));
+    const mudados = p.itens.filter(i => !veio.itens.some(y => JSON.stringify(y) === JSON.stringify(i)));
+    if (!ficou.length || (novos.length ? mudados.every(cita) : frases.some(f => !f.includes('?') && norm(f).length > 12))) return texto;
+    const resto = frases.filter(f => f.includes('?') || !SO_ANOTEI.test(norm(f)) || /\d/.test(f));
+    return [`${saiu || !novos.length ? 'Ficou assim: ' : 'Anotei '}${lista(saiu || !novos.length ? ficou : novos)}.`, ...resto].join('\n\n');
+  }
   // O cliente disse que acabou de pedir.
   const FIM = /\b(?:so isso|isso so|so (?:isso )?mesmo|e so|mais nada|nada mais|nao quero mais|so quero isso|(?:somente|apenas) (?:isso|esse|essa|esses|essas)|(?:ta|esta) (?:bom|otimo) assim|(?:pode|vamos|quero) (?:fechar|finalizar)|por enquanto (?:e )?so)\b|^(?:nao|n|nn|nada|so|nenhum[a]?|e isso(?: ai| mesmo)?|isso e tudo|e tudo|fechou|pronto|nao precisa|nao (?:obrigad[oa]|obg|valeu)|obrigad[oa])$|^nao (?:so|e so|vai ser|pix|no|em)\b/;
   const SO_FIM = /^(?:(?:nao|n|nn|nada|so|somente|apenas|isso|e|mesmo|mais|por enquanto|obrigad[oa]|obg|valeu|viu|pode fechar|pode finalizar)(?: |$))+$/;
@@ -710,9 +795,24 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   const temPix = p => p.divide ? p.divide.some(x => x.forma === 'pix') : p.pagamento === 'pix';
   const ALTERADO = (c, v) => `Anotei a mudança! 🧡 O total ${v.total === c.altera.total ? 'continua' : 'passa a ser'} *${brl(v.total)}*.\n\nComo seu pedido já tinha sido confirmado, a equipe vai ver se ainda dá tempo de mudar. Eu te aviso por aqui.${temPix(c.pedido) && temPix(c.altera.pedido) && v.total > c.altera.total ? '\n\nPor enquanto não pague nada a mais: se der certo, eu mando só a diferença.' : temPix(c.altera.pedido) && !temPix(c.pedido) ? '\n\nSe ainda não pagou o Pix, espere a resposta da equipe. Se já pagou, me avisa.' : ''}`;
 
+  // "O de sempre", "o mesmo de ontem", "mesmo endereço": c.anterior é o último pedido confirmado deste cliente (conversa.js).
+  // A IA só fica sabendo dele quando o cliente toca no assunto: não demora mais e não oferece por conta própria.
+  const VEZ = '(?:sempre|ontem|(?:a |da |na )?(?:ultima|outra) vez|antes|semana passada|domingo|segunda|quarta|quinta|sexta|sabado)';
+  const REPETE = new RegExp(`\\b(?:(?:o|a|os|as) de sempre|(?:meu|minha|pedido) de sempre|como sempre|mesm[oa]s? (?:pedido|coisa)|(?:mesm[oa]s?|iguais|igual) (?:(?:pedido|coisa) )?(?:a |ao |o |que |eu |pedi |da |de |do |na |no )*${VEZ}|pedido (?:de |da |do )?${VEZ}|ultimo pedido|repet(?:e|ir|i) (?:o |meu |aquele )*pedido)\\b|^(?:(?:oi|ola|boa noite|quero|queria|vou querer|manda|me ve|pode ser) )*o mesmo(?: por favor| pfv)?$`);
+  const MESMO_LUGAR = /\b(?:mesm[oa]s? (?:endereco|lugar|rua|casa|local)|endereco (?:de sempre|e o mesmo|o mesmo|da (?:ultima|outra) vez))\b/;
+  function lembrete(c, cfg, fala) {
+    const a = c.anterior, repete = !c.pedido.itens.length && REPETE.test(fala) && !PROBLEMA.test(fala) && !CANCELA.test(fala), lugar = !c.pedido.endereco && !cfg.cadastro && (repete || MESMO_LUGAR.test(fala));
+    if (!repete && !lugar) return '';
+    const itens = (a?.itens ?? []).map(({ nome, categoria, tamanho, segundoSabor, borda, qtd, obs }) => ({ nome, categoria, tamanho, segundoSabor, borda, qtd, obs }));
+    return [repete && (itens.length ? ` O último pedido deste cliente foi: ${JSON.stringify(itens)}. Se ele quer repetir, ponha esses itens em "itens", com o que ele mudou agora, e diga na resposta quais são, em uma frase, sem preço. A forma de pagamento, pergunte.`
+      : ' Você não tem acesso ao pedido anterior deste cliente. Não invente: diga com gentileza que não achou e pergunte o que ele quer. Não precisa chamar o atendente.'),
+    lugar && (a?.endereco ? ` O endereço da última entrega foi: ${[a.endereco, a.referencia, a.bairro && `bairro ${a.bairro}`].filter(Boolean).join(', ')}. ${repete ? 'Use esse, se ele não disser outro.' : 'É esse que ele quer: preencha e diga na resposta qual é.'}` : MESMO_LUGAR.test(fala) ? ' Você não tem o endereço anterior deste cliente: peça a rua e o número.' : '')].filter(Boolean).join('');
+  }
+
   /** Outro pedido na mesma conversa: a IA lê só daqui para a frente, para não juntar com o anterior. O endereço continua. */
   function abrirOutro(c, desde) {
     const { endereco, referencia, bairro, cliente } = c.pedido;
+    c.anterior = structuredClone(c.pedido);
     Object.assign(c, { estado: 'bot', pedido: { ...vazio(), endereco, referencia, bairro, cliente }, mostrada: '', motivo: '', resumo: '', notas: [], duvidas: [], viu: false, lembrado: '', cobrado: '', valorPix: undefined, fim: false, perguntado: false, desde, outro: 'novo' });
     delete c.altera; delete c.confirmado;
   }
@@ -806,6 +906,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
     const alergia = temAlergia(norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')));
     const novas = norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
+    if (min === null) turnos.at(-1).content += lembrete(c, cfg, novas);
+    if (!alergia) turnos.at(-1).content += fatos(c, cfg, novas);
     // Só "sim" depois da comanda: a IA não pode mexer nas observações e fazer a comanda mudar.
     const soSim = SO_SIM.test(novas) && !!c.mostrada && c.mostrada === marca(c.pedido);
     let r, p = c.pedido, v, erros, semLado = false, quis = false;
@@ -828,7 +930,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (p.endereco && norm(p.endereco) === norm(CASA)) p.endereco = ''; // só o nome do bairro não é endereço
       if (vemBuscar(c, cfg, p)) p = { ...p, tipo: 'retirada', endereco: '', referencia: '', bairro: '' };
       if (p.tipo === 'retirada' && !p.cliente) p.cliente = nomeDito(c);
-      p = comQuadra(c, comNumero(c, semTrocoInventado(c, p)));
+      p = comQuadra(c, comNumero(c, semTrocoInventado(c, mesmoItem(c, p, novas))));
+      if (min === null) p = trocoDito(p, c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
       if (!p.pagamento && Number(p.trocoPara) > 0) p.pagamento = 'dinheiro'; // "troco pra 50"
       if (p.tipo === 'entrega' && p.endereco && pagaAi(c) && !/pagar na pizzaria/i.test(p.obs)) p.obs = [p.obs, 'Vai pagar na pizzaria'].filter(Boolean).join('. ');
       // A equipe ofereceu o misto e o cliente disse "pode ser": a IA anotava "sem carne de sol" por conta própria.
@@ -887,6 +990,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     const variasFormas = partesDitas(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')).length;
     if (variasFormas > 2 && !alergia && min === null) { erros = []; p = { ...p, pagamento: null, trocoPara: null }; r = { ...r, resposta: 'Dá para ver isso com a equipe, sim. Vou chamar uma pessoa para combinar o pagamento com você. É só um pouquinho.', atendente: `O cliente quer dividir o pagamento: "${c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ').slice(0, 300)}"` }; }
     if (typeof r?.resposta === 'string') r.resposta = semRefriInventado(r.resposta, cfg) || r.resposta;
+    const bolso = !r?.atendente && !erros.length && min === null ? cabeNoBolso(c, v, p, novas) : '';
+    if (bolso) r.resposta = bolso; else if (typeof r?.resposta === 'string' && !erros.length) r.resposta = somaCerta(r.resposta, v, p);
     if (alergia) { erros = []; r = { ...r, resposta: CUIDADO, atendente: 'O cliente falou de alergia ou restrição alimentar. Confira os ingredientes com ele.' }; }
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
     if (quis) abrirMudanca(c, cfg); // daqui para a frente, segue o caminho normal
@@ -943,12 +1048,17 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
         return r;
       }
     }
-    const duvidas = r?.atendente || erros.length ? [] : mistosEmDuvida(c, p);
-    if (duvidas.length) {
-      const nomes = duvidas.flatMap(d => d.nomes), preco = i => brl(Object.values(i.precos)[0]);
-      c.duvidas = [...(c.duvidas ?? []), ...duvidas.map(d => d.s)];
+    const duvidas = r?.atendente || erros.length ? [] : mistosEmDuvida(c, p), refri = r?.atendente || erros.length || min !== null ? [] : refriSemTamanho(c, p, novas);
+    if (duvidas.length || refri.length) {
+      const nomes = [...duvidas, ...refri].flatMap(d => d.nomes), preco = i => brl(Object.values(i.precos)[0]);
+      c.duvidas = [...(c.duvidas ?? []), ...duvidas.map(d => d.s), ...refri.map(d => d.s)];
+      const veio = c.pedido;
       c.pedido = { ...p, itens: p.itens.filter(i => !nomes.includes(norm(i?.nome))) }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
-      dizer(duvidas.map(d => `De ${d.s} tem dois: o *${d.simples.nome}*, sem carne, por ${preco(d.simples)}, e o *${d.x.nome}*, com carne, por ${preco(d.x)}.`).join('\n\n') + '\n\nQual você quer?');
+      if (FIM.test(novas)) c.fim = true;
+      const mistos = duvidas.length ? duvidas.map(d => `De ${d.s} tem dois: o *${d.simples.nome}*, sem carne, por ${preco(d.simples)}, e o *${d.x.nome}*, com carne, por ${preco(d.x)}.`).join('\n\n') + '\n\nQual você quer?' : '';
+      // O que ele perguntou junto continua respondido, e o que já deu para anotar é dito.
+      const resto = duvidas.length ? '' : perguntou(c) ? r.resposta.replace(/\[\[[^\]]*\]\]/g, '').split(/\n+|(?<=[.!?])\s+/).filter(f => norm(f) && !f.includes('?') && !refri.some(d => norm(f).includes(d.s.split(' ')[0])) && !SO_ANOTEI.test(norm(f))).join(' ') : comAnotei('', veio, c.pedido);
+      dizer([resto, mistos, ...refri.map(d => d.texto)].filter(Boolean).join('\n\n'));
       return r;
     }
     if (r?.atendente || erros.length) {
@@ -1015,12 +1125,13 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       else if (mudou) c.fim = false;
       else if (c.perguntado && avancou && !perguntou(c)) c.fim = true; // perguntamos se queria mais, e ele só disse como paga
       if (!c.fim || !v.completo) {
-        const quanto = /\b(?:quanto|total|valor|preco|deu)\b/.test(novas);
+        const quanto = !!bolso || /\b(?:quanto|total|valor|preco|deu)\b/.test(novas);
         const PEDE_PAGA = /\b(?:pagar|pagamento|pix|cartao|dinheiro)\b/, jaPediu = c.msgs.some(m => m.de === 'bot' && !m.tipo && m.texto?.split(/(?<=[.!?])\s+|\n+/).some(f => /\b(?:como|forma|vai|prefere)\b/.test(norm(f)) && PEDE_PAGA.test(norm(f))));
         // A forma de pagamento já foi pedida e ainda falta outra coisa: pergunta de novo só no fim.
-        const fora = f => { const n = norm(f); return /\b(?:comanda|resumo|pedido) (?:aqui )?abaixo\b/.test(n) || jaPediu && !v.mostravel && f.includes('?') && PEDE_PAGA.test(n) && !/\b(?:endereco|rua|nome|sabor|tamanho|bairro|troco)\b/.test(n) || MAIS.test(n) && f.includes('?') || f.includes('?') && CONFIRMA.test(n) || !quanto && /\btotal\b/.test(n) || v.mostravel && (f.includes('?') ? /\b(?:pagar|pagamento|pix|cartao|dinheiro|troco)\b/.test(n) || /\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra)\b/.test(n)
+        const fora = f => { const n = norm(f); return /\b(?:comanda|resumo|pedido) (?:aqui )?abaixo\b/.test(n) || v.linhas.length && /:\s*$/.test(f) && /\b(?:confere|confira|certinho|pedido|assim)\b/.test(n) || jaPediu && !v.mostravel && f.includes('?') && PEDE_PAGA.test(n) && !/\b(?:endereco|rua|nome|sabor|tamanho|bairro|troco)\b/.test(n) || MAIS.test(n) && f.includes('?') || f.includes('?') && CONFIRMA.test(n) || !quanto && /\btotal\b/.test(n) || v.mostravel && (f.includes('?') ? /\b(?:pagar|pagamento|pix|cartao|dinheiro|troco)\b/.test(n) || /\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra)\b/.test(n)
           : /\b(?:falta\w*|preciso|me (?:diz|diga|fala|fale|informa|informe|conta))\b.*\b(?:pagar|pagamento|paga|confirm\w*)\b|\b(?:fechar|finalizar) (?:o |a |seu |sua )?(?:pedido|comanda)\b/.test(n)); };
         texto = texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n').split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !fora(f)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim().replace(/^[^\p{L}\p{N}[]+\n+/u, '');
+        if (mudou && !perguntou(c) && !c.fim) texto = comAnotei(texto, veio, p);
         if (v.mostravel) {
           // A IA ainda tem uma dúvida (borda, ponto de referência): só essa pergunta, e o resto fica para a próxima.
           if (!c.fim && texto.split(/\n+|(?<=[.!?])\s+/).some(f => f.includes('?') && !SO_JEITO.test(norm(f)))) { c.mostrada = ''; dizer(texto); return r; }

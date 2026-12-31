@@ -96,7 +96,7 @@ export class Conversa extends DurableObject {
   #copia() {
     const s = this.s, c = s.c, v = Bot.validar(c.pedido, this.#casa());
     return {
-      nome: s.nome, hid: s.hid, inicio: c.msgs[0]?.hora ?? s.ultima, n: s.n, fone: s.fone, ultima: s.ultima, estado: c.estado, motivo: c.motivo, resumo: c.resumo, cadastro: s.cadastro,
+      nome: s.nome, hid: s.hid, inicio: c.msgs[0]?.hora ?? s.ultima, n: s.n, fone: s.fone, ultima: s.ultima, estado: c.estado, motivo: c.motivo, resumo: c.resumo, cadastro: s.cadastro, ...(s.fechado === 'confirmado' && { confirmado: true }),
       pedidoId: s.enviado ? s.pedidoId : '', enviando: !!s.retida, digitando: !!s.prazos.responder || !!this.pensando,
       msgs: c.msgs.map(m => ({ de: m.de, texto: m.audio && !m.texto ? '[Áudio]' : m.texto, hora: m.hora, ...(m.id && { id: m.id }), ...(m.envio && { envio: m.envio }),
         ...(m.audio && m.id && { audio: true }), ...(m.midia && { midia: m.midia.tipo || 'arquivo' }), ...(m.fotos && { fotos: m.fotos.map(f => `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg`) }) })),
@@ -533,6 +533,12 @@ export class Conversa extends DurableObject {
       return;
     }
 
+    // O último pedido confirmado, para "quero o de sempre". Sem ele, o bot pergunta.
+    if (s.c.anterior === undefined) {
+      const a = await this.env.HISTORICO.getByName('loja').ultimoPedido(s.nome).catch(e => { console.error('Último pedido não lido:', e.message); return null; });
+      if (velha()) return;
+      s.c.anterior ??= a;
+    }
     const cfg = this.#casa(), copia = structuredClone(s.c);
     // Fora do horário, com o computador da loja desligado: ninguém viria. Diz quando abre e continua com o bot.
     // No dia em que a pizzaria não abre, a primeira resposta é sempre essa; depois dela, a IA tira dúvidas.
