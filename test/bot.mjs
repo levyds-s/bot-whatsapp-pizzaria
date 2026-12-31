@@ -288,6 +288,10 @@ await t('nome do bairro não serve de endereço',async()=>{const c=nova(),x=awai
 await t('o que a equipe combinou vale: "pode ser" fecha sem perguntar de novo',async()=>{
   const pao=(nome,obs='')=>X({itens:[{nome,qtd:1,obs}]}),c=nova();await vai(c,'pãozinho de carne de sol, rua 9 120, pix',{pedido:pao('Pão recheado carne de sol')});await vai(c,'sim');Object.assign(c,{estado:'cozinha',confirmado:Date.now(),numero:9});
   c.msgs.push({de:'atendente',texto:'Só vou ter um pãozinho misto, desculpa o imprevisto'});const x=await vai(c,'pode ser',{resposta:'Certo! Quer mais alguma coisa?',pedido:pao('Pão recheado misto','sem carne de sol')});assert.equal(c.estado,'conferir');assert(!x.includes('Tudo certo?'),x);assert.equal(c.pedido.itens[0].obs,'')});
+await t('"certo" e "beleza" depois do pedido ficam sem resposta; "obrigado" e pergunta não',async()=>{
+  const c=nova();await vai(c,'x-egg, rua 9 120, pix',{pedido:X()});await vai(c,'sim');
+  for(const f of ['ok','tá bom'])assert.equal(String(await vai(c,f)),'',f);Object.assign(c,{estado:'cozinha',confirmado:Date.now(),numero:9});c.msgs.push({de:'bot',texto:'Pedido confirmado!'});
+  for(const f of ['Certo','Beleza','ok 👍'])assert.equal(String(await vai(c,f)),'',f);assert((await vai(c,'obrigado')).includes('Por nada'));assert.equal(c.estado,'cozinha')});
 await t('"pastel especial" é o Residencial; de outro sabor não entra',async()=>{
   const it=nome=>X({...vz,itens:[{nome,qtd:1}]});
   for(const [f,vem,fica] of [['um pastel especial de frango','Pastel especial 3 queijos','Residencial frango'],['um pastel especial de carne de sol','Pastel carne de sol','Residencial carne de sol'],['um pastel especial de 3 queijos','Pastel especial 3 queijos','Pastel especial 3 queijos'],['um pastel especial de frango','Residencial frango','Residencial frango']]){const c=nova();await vai(c,f,{pedido:it(vem)},{pedido:it(vem)});assert.deepEqual(c.pedido.itens.map(i=>i.nome),[fica],f);assert.equal(c.estado,'bot')}

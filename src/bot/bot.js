@@ -660,6 +660,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     const r = (resposta, atendente = null) => ({ resposta, pedido: c.pedido, clienteConfirmou: false, atendente });
     const prazo = c.pedido.tipo === 'retirada' ? 'A gente te avisa por aqui quando ficar pronto.' : `A entrega costuma levar ${cfg.tempo || 'até 60 minutos, conforme a demanda'}. A gente te avisa por aqui quando sair.`;
     if (c.situacao) { const x = situacao(c.situacao, t, cfg); return r(x.texto, x.pessoa ?? null); }
+    // "Certo", "beleza", "ok" depois do pedido: não precisa de resposta, e cada uma é cobrada.
+    if ((min !== null && min <= PRAZO || c.estado === 'conferir' && c.msgs[i - 1]?.de === 'bot' && !/\?\s*$/.test(c.msgs[i - 1].texto ?? '')) && SO_VALEU.test(t) && !/obrigad|brigad|obg|valeu|vlw|^nao/.test(t)) return { silencio: true };
     // Pedido anotado, esperando a equipe: só o prazo. O resto segue como antes.
     if (c.estado === 'conferir' && c.pedido.pagamento === 'pix' && !c.altera && novas.length && novas.every(m => m.midia && /^\[(?:Imagem|Documento)\]$/.test(m.texto))) return r('Recebi, obrigado! 🧡\n\nA equipe confere o comprovante e confirma seu pedido por aqui.');
     if (c.estado === 'conferir') return t.length < 60 && CADE.test(t) && !PROBLEMA.test(t) && !PEDE_PIX.test(t) && !JA_PAGOU.test(t) && !c.pedido.itens.some(x => t.includes(norm(x.nome))) ? r(`Seu pedido já está com a equipe, que confirma por aqui.\n\n${prazo}`) : null;
@@ -698,6 +700,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     c.resumo = [ficou ? `Quer ${ficou}${p.tipo ? `, para ${p.tipo}` : ''}${p.pagamento ? `. Pagamento: ${PAG[p.pagamento]}` : p.tipo === 'retirada' ? '. Paga na retirada' : ''}.` : 'Ainda sem pedido.', ...c.notas].join(' ');
   }
   async function conversar(c, cfg, perguntar, pronta) {
+    if (pronta?.silencio) return pronta;
     const min = depois(c);
     const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + (m.tipo === 'pix' ? '(código Pix enviado pelo sistema)' : m.texto) }))];
     const ult = turnos.at(-1);
