@@ -280,7 +280,7 @@ await t('pagamento dividido: valores, Pix só da parte, troco só do dinheiro',a
   for(const f of ['2 x-egg no pix','2 x-egg, no pix','2 x-egg e pago no pix','2 x-egg pix','2 x-egg no dinheiro','quero 2 x-egg no cartão','2 x-egg no pix e 1 coca no dinheiro','2 x-egg. metade no pix e metade no cartão']){const c=nova();await diz(c,f,{pedido:X({itens:[{nome:'X-Egg',qtd:2}]})});assert.equal(c.pedido.itens[0].qtd,2,f);assert.equal(!!c.pedido.divide,f.includes('metade'),f)}
   {const c=nova();await diz(c,'5 x-egg pra rua 9 120. 5 no pix e o resto no cartão',{pedido:X({itens:[{nome:'X-Egg',qtd:5}]})});assert.equal(c.pedido.itens[0].qtd,5)}
   let c=nova(),x=await diz(c,'x-egg, rua 9 120. uma parte no pix e outra no dinheiro',{pedido:X()});assert(x.includes('R$ 12,00')&&x.includes('Quanto vai ser no Pix e quanto em dinheiro?'),x);
-  x=await diz(c,'5 no pix');assert(x.includes('troco?'),x);x=await diz(c,'não');assert(x.includes('R$ 5,00 no Pix e R$ 7,00 em dinheiro')&&!x.includes('troco para'),x);
+  x=await diz(c,'5 no pix',{pedido:X({trocoPara:7})});assert(x.includes('troco?')&&!x.includes('troco para'),x);x=await diz(c,'não');assert(x.includes('R$ 5,00 no Pix e R$ 7,00 em dinheiro')&&!x.includes('troco para'),x);
   assert.equal(c.estado,'conferir');const pix=c.msgs.find(m=>m.tipo==='pix');assert.equal(pix.pix.total,500);assert(pix.texto.includes('54045.00'),pix.texto);assert(x.includes('R$ 12,00'),x);
   c=nova();x=await diz(c,'x-egg, rua 9 120. 5 no pix e 20 no cartão',{pedido:X()});assert(x.includes('Quanto vai ser'),x);x=await diz(c,'5 no pix');assert(x.includes('R$ 5,00 no Pix e R$ 8,00 no cartão'),x);
   x=await diz(c,'melhor tudo no pix',{pedido:X()});assert(!c.pedido.divide&&c.pedido.pagamento==='pix',x);

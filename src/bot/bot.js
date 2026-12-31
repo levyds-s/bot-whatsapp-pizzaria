@@ -219,7 +219,7 @@ globalThis.Bot = (() => {
     if (!divide.some(x => x.forma === 'dinheiro')) q.trocoPara = null;
     else {
       const troco = comCentavos(texto).match(/\btroco (?:pra|para|p|de) (\d+(?:v\d+)?)\b/)?.[1], pediu = /\btroco\?/i.test(c.msgs.findLast(m => m.de !== 'cliente')?.texto ?? '');
-      q.trocoPara = troco ? quantia(troco) / 100 : /\b(?:sem|nao precisa(?: de)?|nao quero|nao) troco\b/.test(t) || pediu && /^(?:nao|nn|n)\b/.test(t) ? 0 : pediu && /^(?:r )?\d+(?:v\d+)?(?: reais)?$/.test(comCentavos(texto)) ? quantia(comCentavos(texto).match(/\d+(?:v\d+)?/)[0]) / 100 : Number(p.trocoPara) > 0 ? p.trocoPara : era ? c.pedido.trocoPara : null; // o 0 da IA não vale: ela preenche assim no Pix
+      q.trocoPara = troco ? quantia(troco) / 100 : /\b(?:sem|nao precisa(?: de)?|nao quero|nao) troco\b/.test(t) || pediu && /^(?:nao|nn|n)\b/.test(t) ? 0 : pediu && /^(?:r )?\d+(?:v\d+)?(?: reais)?$/.test(comCentavos(texto)) ? quantia(comCentavos(texto).match(/\d+(?:v\d+)?/)[0]) / 100 : Number(p.trocoPara) > 0 && (/\btroco\b/.test(t) || pediu) && t.split(' ').includes(String(p.trocoPara)) ? p.trocoPara : era ? c.pedido.trocoPara : null; // o troco que só a IA disse não vale: ela inventa
     }
     return q;
   }
