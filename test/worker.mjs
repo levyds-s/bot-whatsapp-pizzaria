@@ -9,7 +9,7 @@ const espera = ms => new Promise(r => setTimeout(r, ms));
 async function ate(f, nome, ms = 12000) { const fim = Date.now() + ms; while (Date.now() < fim) { const r = await f(); if (r) return r; await espera(40); } throw new Error('não aconteceu: ' + nome); }
 
 async function montar(vars = {}) {
-  const t = { saiu: [], claude: [], respostas: [], metaFalha: 0, audioFalha: false, demora: 0, seq: 0 };
+  const t = { avisos: [], saiu: [], claude: [], respostas: [], metaFalha: 0, audioFalha: false, demora: 0, seq: 0 };
   t.mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: 'bot', modules: [{ type: 'ESModule', path: 'worker.js', contents: fs.readFileSync('.teste/worker.js', 'utf8') }],
     compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'],
@@ -25,6 +25,7 @@ async function montar(vars = {}) {
         if (r.http) return Response.json({ type: 'error', error: { type: 'x', message: 'x' } }, { status: r.http, headers: { 'x-should-retry': 'false' } });
         return Response.json({ id: 'msg', type: 'message', role: 'assistant', model: corpo.model, stop_reason: r.stop ?? 'end_turn', content: r.stop ? [] : [{ type: 'thinking', thinking: '', signature: 'a' }, { type: 'text', text: JSON.stringify(r) }], usage: { input_tokens: 1, output_tokens: 1 } });
       }
+      if (u.hostname === 'web.push.apple.com') { t.avisos.push({ corpo: Buffer.from(await req.arrayBuffer()), h: Object.fromEntries(req.headers) }); return new Response('', { status: t.pushStatus ?? 201 }); }
       if (u.hostname === 'midia.test') { assert.equal(req.headers.get('authorization'), 'Bearer w'); return new Response('ogg'); }
       if (req.method === 'GET') return t.audioFalha ? new Response('', { status: 404 }) : Response.json({ url: 'https://midia.test/a', file_size: 3 });
       const m = await req.json();
@@ -466,6 +467,8 @@ const testes = {
     // Outra conversa não apaga a primeira.
     await t.meta('#nova'); await t.meta('quero pedir de novo'); await ate(() => t.disse('Segunda'), 'segunda'); await espera(300);
     const { lista } = await le('historico'); assert.equal(lista.length, 1); assert(lista[0].msgs.some(m => m.texto === 'Segunda')); assert(!lista[0].msgs.some(m => m.texto === 'Primeira'));
+    const agora = Date.now(), dia = await le(`dia?de=${agora - 3600_000}&ate=${agora + 3600_000}`); assert.equal(dia.lista.length, 1); assert.equal(dia.lista[0].hid, lista[0].hid);
+    assert.deepEqual((await le(`dia?de=${agora - 90_000_000}&ate=${agora - 7200_000}`)).lista, []); assert((await le('dia?de=1&ate=9e15')).erro);
     const velhas = await le(`anteriores?conversa=${conversa}&antes=${lista[0].inicio}`); assert.equal(velhas.lista.length, 1); assert.equal(velhas.mais, false); assert(velhas.lista[0].msgs.some(m => m.texto === 'Primeira'));
     const achou = (await le('historico?q=CALABRESA')).lista; assert.equal(achou.length, 1); assert.equal(achou[0].achada, velhas.lista[0].inicio);
     assert.equal((await le('historico?q=99999-0000')).lista.length, 1); assert.equal((await le('historico?q=lasanha')).lista.length, 0);
@@ -564,6 +567,64 @@ const testes = {
     await ate(async () => (await vejo()).andamento, 'na cozinha'); assert.equal((await anda(id))[0], 200);
     await ate(async () => !(await vejo()).andamento[0].indo, 'desistir', 45_000); assert((await vejo()).andamento[0].erro.includes('não foi avisado'));
     const r = await anda(id); assert.equal(r[0], 409); assert(r[1].includes('desligado')); assert(!(await t.pc()).some(x => x.caminho === '/bot/decisao'));
+  }],
+  'app Conversas: avisa no celular quem espera uma pessoa, sem dados do cliente': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const url = 'https://bot.test/conversas/api/', conversa = `${NUM}:${PARA}`;
+    const cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const manda = async (rota, c, h = {}) => { const r = await t.mf.dispatchFetch(url + rota, { method: 'POST', body: JSON.stringify(c), headers: { cookie, origin: 'https://bot.test', ...h } }); return r.status; };
+    const chave = (await (await t.mf.dispatchFetch(url + 'chave-avisos', { headers: { cookie } })).json()).chave;
+    assert.equal(Buffer.from(chave, 'base64url').length, 65);
+    const dele = crypto.createECDH('prime256v1'); dele.generateKeys(); const auth = crypto.randomBytes(16);
+    const aparelho = { endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: dele.getPublicKey('base64url'), auth: auth.toString('base64url') } };
+    // Decifra como o celular faria (RFC 8291) e confere a assinatura (RFC 8292).
+    const abrir = ({ corpo, h }) => {
+      const sal = corpo.subarray(0, 16), dela = corpo.subarray(21, 86), hk = (k, s, i, n) => Buffer.from(crypto.hkdfSync('sha256', k, s, i, n));
+      const base = hk(dele.computeSecret(dela), auth, Buffer.concat([Buffer.from('WebPush: info\0'), dele.getPublicKey(), dela]), 32);
+      const d = crypto.createDecipheriv('aes-128-gcm', hk(base, sal, 'Content-Encoding: aes128gcm\0', 16), hk(base, sal, 'Content-Encoding: nonce\0', 12));
+      d.setAuthTag(corpo.subarray(-16)); const claro = Buffer.concat([d.update(corpo.subarray(86, -16)), d.final()]); assert.equal(claro.at(-1), 2);
+      const [, jwt, k] = h.authorization.match(/^vapid t=(.+), k=(.+)$/), [a, b, c] = jwt.split('.'), x = Buffer.from(k, 'base64url'); assert.equal(k, chave);
+      const pub = crypto.createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: x.subarray(1, 33).toString('base64url'), y: x.subarray(33).toString('base64url') } });
+      assert(crypto.verify('sha256', Buffer.from(`${a}.${b}`), { key: pub, dsaEncoding: 'ieee-p1363' }, Buffer.from(c, 'base64url')));
+      const j = JSON.parse(Buffer.from(b, 'base64url')); assert.equal(j.aud, 'https://web.push.apple.com'); assert.equal(j.sub, 'https://bot.test'); assert(j.exp > Date.now() / 1000 && j.exp < Date.now() / 1000 + 86400);
+      assert(h.ttl && h.urgency === 'high' && /^[\w-]{1,32}$/.test(h.topic));
+      return JSON.parse(claro.subarray(0, -1));
+    };
+    assert.equal(await manda('ligar-avisos', aparelho, { cookie: '' }), 401); assert.equal(await manda('ligar-avisos', aparelho, { origin: 'https://outro.test' }), 403);
+    for (const endpoint of ['https://outro.test/x', 'http://web.push.apple.com/x', 'https://web.push.apple.com.outro.test/x']) assert.equal(await manda('ligar-avisos', { ...aparelho, endpoint }), 400);
+    assert.equal(await manda('ligar-avisos', aparelho), 200); assert.equal(await manda('testar-avisos', aparelho), 200);
+    assert.equal(abrir(t.avisos.shift()).titulo, 'Os avisos estão funcionando');
+    // Com o bot atendendo, silêncio. Pedido a conferir, um aviso só.
+    await fechar(t); const p = await t.pega('/bot/pedido'); assert.equal(t.avisos.length, 0);
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }]);
+    await ate(() => t.avisos.length, 'aviso do pedido'); await espera(300); assert.equal(t.avisos.length, 1);
+    const a = abrir(t.avisos.shift()); assert.equal(a.titulo, 'Pedido para confirmar'); assert.equal(a.conversa, conversa); assert(!/\d{4}|Rua|calabresa/i.test(a.titulo + a.texto));
+    // Recusado na comanda: a conversa fica com uma pessoa.
+    await t.pc([{ id: 'situacao:' + p.corpo.pedidoId, status: 200, corpo: { estado: 'recusado' } }]);
+    await ate(() => t.avisos.length, 'aviso de pessoa'); assert.equal(abrir(t.avisos.shift()).titulo, 'Cliente esperando resposta');
+    // Respondeu: "ok" não toca, pergunta toca.
+    const diz = texto => manda('comando', { id: 'comando-' + ++t.seq + 'aa', conversa, tipo: 'responder', texto });
+    assert.equal(await diz('Já vejo'), 200); await t.meta('ok, obrigado'); await espera(700); assert.equal(t.avisos.length, 0);
+    await t.meta('e agora?'); await ate(() => t.avisos.length, 'pergunta'); assert.equal(abrir(t.avisos.shift()).tag, 'pessoa:' + conversa);
+    // Aparelho que não existe mais sai da lista.
+    t.pushStatus = 410; assert.equal(await manda('testar-avisos', aparelho), 410); t.avisos.length = 0; assert.equal(await manda('testar-avisos', aparelho), 410); assert.equal(t.avisos.length, 0);
+    t.pushStatus = 201; assert.equal(await manda('ligar-avisos', aparelho), 200); assert.equal(await manda('desligar-avisos', aparelho), 200); assert.equal(await manda('testar-avisos', aparelho), 410);
+  }],
+  'app Conversas: o que acabou hoje vale na hora e vai para a comanda': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const url = 'https://bot.test/conversas/api/', cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const salva = async falta => (await t.mf.dispatchFetch(url + 'acabou', { method: 'POST', body: JSON.stringify({ falta }), headers: { cookie, origin: 'https://bot.test' } })).status;
+    const vejo = async () => (await (await t.mf.dispatchFetch(url + 'acabou', { headers: { cookie } })).json());
+    const casa = falta => t.app({ casa: { falta, pix: '', horario: '', tempo: '', extra: '', taxaCartao: 100 } });
+    assert.equal(await salva('Coxinha'), 409); await casa('');
+    assert((await vejo()).itens.some(i => i.nome === 'Coxinha')); assert.equal(await salva('x'.repeat(501)), 400);
+    assert.equal(await salva('Calabresa'), 200); assert.equal((await vejo()).falta, 'Calabresa');
+    const tarefa = (await casa('')).tarefas.find(x => x.caminho === '/bot/falta'); assert.equal(tarefa.corpo.falta, 'Calabresa'); assert.equal((await vejo()).falta, 'Calabresa');
+    t.respostas.push(R()); await t.meta('uma calabresa G'); await ate(() => t.claude.length, 'IA'); assert(JSON.stringify(t.claude[0]).includes('Acabou hoje: Calabresa'));
+    // A comanda guardou: agora vale o que ela disser.
+    await t.app({ respostas: [{ id: 'falta', status: 200, corpo: { ok: true } }], casa: { falta: 'Calabresa' } }); assert.equal((await vejo()).falta, 'Calabresa');
+    await casa('Coxinha'); assert.equal((await vejo()).falta, 'Coxinha');
+    // Comanda antiga (404): continua valendo aqui até alguém mudar por lá.
+    assert.equal(await salva(''), 200); await casa('Coxinha'); await t.app({ respostas: [{ id: 'falta', status: 404, corpo: {} }], casa: { falta: 'Coxinha' } });
+    assert.equal((await vejo()).falta, ''); await casa('Risole'); assert.equal((await vejo()).falta, 'Risole');
   }],
   'app Conversas: sem senha forte criada, não mostra nada': [{ CONVERSAS_SENHA: 'curta' }, async t => {
     for (const rota of ['lista', 'entrar']) assert.equal((await t.mf.dispatchFetch('https://bot.test/conversas/api/' + rota, rota === 'entrar' ? { method: 'POST', body: '{"senha":"curta"}' } : {})).status, 503);
