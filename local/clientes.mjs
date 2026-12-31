@@ -22,4 +22,7 @@ export default [
   { n: 13, inicio: equipe('Oi! Pode mandar seu pedido, por favor'), f: ['um x-egg, rua 9 120, pix', 'só'], total: [null, 12] },
   { n: 14, f: ['2 bauru, rua 9 120', 'põe mais um bauru', 'e uma coca lata', 'no dinheiro, troco pra 50', 'nada mais'], total: [null, null, null, null, 43], ok: c => resumos(c) === 1 && pagar(c) === 1 },
   { n: 16, f: ['um pastel de frango, rua 9 120, no pix', 'só isso'], sim: false, ok: c => !/m[ée]dio.*\?[^]*mais alguma coisa\?/i.test(c.msgs[1].texto) },
+  { n: 18, f: ['2 bauru no pix', 'rua 9 120'], total: [null, 25], ok: c => !c.pedido.divide },
+  { n: 19, f: ['quero 5 coxinha no cartão, rua 9 120'], ok: c => c.pedido.itens[0]?.qtd === 5 && c.pedido.itens.length === 1 && !c.pedido.divide },
+  { n: 20, f: ['2 bauru rua 9 120, metade no pix e metade no dinheiro, sem troco'], total: 25, ok: c => /R\$ 12,50 no Pix e R\$ 12,50 em dinheiro/.test(falas(c)) || c.pedido.divide?.length === 2 },
 ];

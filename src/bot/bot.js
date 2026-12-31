@@ -165,6 +165,8 @@ globalThis.Bot = (() => {
   const FORMA = 'pix|cartao de credito|cartao de debito|cartao|dinheiro|especie|debito|credito', FORMAS = new RegExp(`\\b(${FORMA})\\b`, 'g');
   const CARTOES = ['cartao', 'credito', 'debito'], qualForma = f => ({ especie: 'dinheiro', 'cartao de credito': 'credito', 'cartao de debito': 'debito' })[f] ?? f;
   const QUANTO_CADA = 'Quanto vai ser', DIVIDIR = /\bdivid\w*\b.{0,25}\bpagamento\b|\bpagamento\b.{0,25}\bdivid\w*\b|\b(?:em|de|com) (?:duas|dois|2) (?:formas|jeitos)\b/;
+  // O que pode vir entre o valor e a forma: "20 reais vai ser no pix". Com outra palavra no meio, "2 bauru no pix", o número é quantidade.
+  const LIGA = '(?:reais|real|contos?|pila|r|eu|vai|vou|vao|ser|sera|fica|quero|queria|pagar|pago|passar|passo|mando|em|e|no|na|de|do|da|com|pelo|por|para|pra|o|a)';
   const naForma = f => ({ pix: 'no Pix', dinheiro: 'em dinheiro', cartao: 'no cartão', credito: 'no cartão de crédito', debito: 'no cartão de débito' })[f];
   // "12,50" vira "12v50" para o norm não separar os centavos.
   const comCentavos = t => norm(String(t).replace(/(\d)[.,](\d{1,2})(?!\d)/g, '$1v$2'));
@@ -173,9 +175,9 @@ globalThis.Bot = (() => {
   function partesDitas(texto, perguntamos) {
     const t = comCentavos(texto), vistas = new Map(), por = (f, q) => vistas.has(qualForma(f)) || vistas.set(qualForma(f), quantia(q));
     const antes = [...t.matchAll(new RegExp(`\\b(${FORMA}) (?:uns |de |da |r )?(\\d+(?:v\\d+)?|metade)\\b`, 'g'))]; // "no pix 20 e no dinheiro 10"
-    const depois = [...t.matchAll(new RegExp(`\\b(\\d+(?:v\\d+)?|metade|parte|resto|restante|outra)(?: (?!pix|cartao|dinheiro|especie|debito|credito|ou\\b|metade|parte|resto|outra)[a-z]\\w*){0,4} (${FORMA})\\b`, 'g'))];
+    const depois = [...t.matchAll(new RegExp(`\\b(?:(\\d+(?:v\\d+)?)(?: ${LIGA}){0,5}|(metade|parte|resto|restante|outra)(?: (?!pix|cartao|dinheiro|especie|debito|credito|ou\\b|metade|parte|resto|outra)[a-z]\\w*){0,4}) (${FORMA})\\b`, 'g'))];
     if (new Set(antes.map(m => qualForma(m[1]))).size > 1) for (const [, f, q] of antes) por(f, q);
-    else for (const [, q, f] of depois) por(f, q);
+    else for (const [, n, q, f] of depois) por(f, n ?? q);
     if (vistas.size < 2 && (perguntamos || DIVIDIR.test(t))) { for (const [f] of t.matchAll(FORMAS)) por(f, ''); if (perguntamos && /\b(?:cada|meio a meio|metade)\b/.test(t)) for (const f of vistas.keys()) vistas.set(f, 'metade'); }
     return [...vistas].map(([forma, valor]) => ({ forma, valor }));
   }
@@ -194,7 +196,7 @@ globalThis.Bot = (() => {
   /** "5 vai ser no pix e 7 no cartão": a IA lia 5 e 7 como quantidade do lanche. */
   function semValorNaQtd(c, p, texto) {
     const valores = partesDitas(texto).map(x => x.valor / 100).filter(x => x > 1), soltos = comCentavos(texto).split(' ');
-    if (!valores.length) return p;
+    if (!valores.length || partesDitas(texto).length < 2) return p;
     const era = new Set(c.pedido.itens.map(i => norm(i.nome))), vistos = new Set();
     const itens = p.itens.map(i => i && !era.has(norm(i.nome)) && valores.includes(i.qtd) && soltos.filter(x => x === String(i.qtd)).length === 1 ? { ...i, qtd: 1, lido: true } : i)
       .filter(i => { if (!i?.lido) return true; delete i.lido; const k = JSON.stringify({ ...i }); return !vistos.has(k) && vistos.add(k); });
@@ -363,6 +365,7 @@ globalThis.Bot = (() => {
       // "Ah, vai buscar sim?": repete o que o cliente acabou de dizer.
       if (f.includes('?') && p.tipo === 'retirada' && p.cliente && /\b(?:buscar|retirar|pegar)\b/.test(n) && !/\b(?:hor\w*|quando|nome|pag\w*|minutos)\b/.test(n)) return true;
       if (p.endereco && f.includes('?') && /\b(?:qual|me (?:passa|diz|fala|manda|informa)|preciso|falta)\b.*\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra|nosso|nossa)\b/.test(n)) return true;
+      if (p.tipo === 'entrega' && /\b(?:falta|qual|preciso|me (?:diz|fala|passa|informa))\b.*\b(?:seu|teu|o) nome\b/.test(n) && !/\b(?:rua|bairro|endereco)\b/.test(n)) return true; // na entrega não precisa
       if (p.endereco && !f.includes('?') && /\bfalta\w*\b.*\bendereco\b/.test(n) && !/\b(?:bairro|numero)\b/.test(n)) return true;
       if (!f.includes('?') && /\bja (?:vou )?(?:deix\w*|separ\w*|reserv\w*)\b.*\b(?:separad\w*|pront\w*|reservad\w*|pedido)\b/.test(n)) return true; // ninguém separou nada ainda
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
@@ -769,6 +772,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     const turnos = [{ role: 'user', content: regras(cfg) }, ...c.msgs.map(m => ({ role: m.de === 'cliente' ? 'user' : 'assistant', content: (m.de === 'atendente' ? '[Atendente humano] ' : '') + (m.tipo === 'pix' ? '(código Pix enviado pelo sistema)' : m.texto) }))];
     const ult = turnos.at(-1);
     turnos[turnos.length - 1] = { ...ult, content: ult.content + `\n\n[SISTEMA] Pedido até agora: ${JSON.stringify(c.pedido)}. Comanda já mostrada ao cliente: ${c.mostrada && c.mostrada === marca(c.pedido) ? 'sim' : 'não'}.${c.msgs.some(m => m.de === 'atendente') ? ' Uma pessoa da equipe falou nesta conversa e devolveu para você: continue o atendimento de onde ela parou. O que ela combinou com o cliente vale. Não chame alguém só porque ela falou.' : ''}${vemBuscar(c, cfg) ? ' O cliente vem buscar: "tipo" é "retirada". Não peça endereço nem fale em entrega. Se faltar o nome, pergunte. Ele pode pagar quando vier: não pergunte a forma de pagamento; se ele não disser, deixe "pagamento" null. Se ele disser a que horas vem, ponha em "obs" do pedido.' : ''}${min === null ? '' : ` ATENÇÃO, vale isto em vez das regras: a equipe já confirmou esse pedido há ${min} minutos e ele está sendo preparado. Continue atendendo: tire a dúvida do cliente em uma ou duas frases, sem [[COMANDA]], sem pedir confirmação e sem oferecer itens. Se ele quiser mudar algo (item, endereço, pagamento), faça a mudança em "pedido" como sempre e não diga que deu tempo: a equipe ainda confere. Só preencha "atendente" se ele reclamar, disser que algo veio errado, quiser cancelar ou pedir uma pessoa.`}` };
+    const partes = partesDitas(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
+    if (partes.length === 2) turnos.at(-1).content += ` O cliente está dividindo o pagamento: ${partes.map(x => `${x.valor > 0 ? brl(x.valor) : 'uma parte'} ${naForma(x.forma)}`).join(' e ')}. São valores em dinheiro, não quantidade de itens. O sistema cuida da divisão: não pergunte sobre o pagamento.`;
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
     const alergia = ALERGIA.test(norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')));
     const novas = norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
@@ -799,7 +804,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (p.tipo === 'entrega' && p.endereco && pagaAi(c) && !/pagar na pizzaria/i.test(p.obs)) p.obs = [p.obs, 'Vai pagar na pizzaria'].filter(Boolean).join('. ');
       // A equipe ofereceu o misto e o cliente disse "pode ser": a IA anotava "sem carne de sol" por conta própria.
       if (SO_SIM.test(novas) && c.msgs.findLast(m => m.de !== 'cliente')?.de === 'atendente' && !/\bsem\b/.test(norm(falasCliente))) p.itens = p.itens.map(i => /^sem\b/.test(norm(i?.obs)) ? { ...i, obs: '' } : i);
-      if (min === null || c.pedido.divide) { const fala = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '); p = comDivisao(c, semValorNaQtd(c, p, fala), fala); }
+      if (min === null || c.pedido.divide) { const fala = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '); const q = semValorNaQtd(c, p, fala); if (typeof r?.resposta === 'string' && JSON.stringify(q.itens) !== JSON.stringify(p.itens)) r.resposta = 'Anotei aqui!'; p = comDivisao(c, q, fala); }
       if (p.tipo === 'retirada' && p.pagamento === 'pix' && !p.divide && pagaLa(c)) p = { ...p, pagamento: null };
       if (c.pedido.pagamento && SO_ACEITA.test(novas)) p = { ...p, pagamento: c.pedido.pagamento, trocoPara: c.pedido.trocoPara, divide: c.pedido.divide };
       semLado = ladoEmDuvida(c, p, cfg); if (semLado) p.bairro = '';
