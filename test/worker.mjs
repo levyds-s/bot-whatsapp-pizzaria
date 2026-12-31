@@ -97,6 +97,13 @@ const testes = {
     const { corpo } = await t.pega('/bot/pedido');
     assert.equal(corpo.total, 3100); assert.equal(corpo.pedido.pagamento, 'dinheiro'); assert(corpo.pedido.obs.startsWith('PAGA NA RETIRADA')); assert(corpo.resumo.includes('confirmou'));
   },
+  'pagamento dividido chega à comanda escrito na observação e só a parte do Pix é cobrada': async t => {
+    t.respostas.push(R({ pedido: pedido() }));
+    await t.meta('calabresa G, rua A 10, 20 no pix e o resto em dinheiro, troco pra 50'); await ate(() => t.disse('R$ 20,00 no Pix e R$ 12,00 em dinheiro (troco para R$ 50,00)'), 'comanda'); await t.meta('sim');
+    const { corpo } = await t.pega('/bot/pedido');
+    assert.equal(corpo.total, 3200); assert.equal(corpo.pedido.pagamento, 'pix'); assert(corpo.pedido.obs.startsWith('PAGAMENTO DIVIDIDO: R$ 20,00 no Pix e R$ 12,00 em dinheiro (troco para R$ 50,00)'), corpo.pedido.obs);
+    assert.deepEqual(corpo.pedido.pagamentos, [{ forma: 'pix', valor: 2000 }, { forma: 'dinheiro', valor: 1200, troco: 5000 }]); assert(!('divide' in corpo.pedido));
+  },
   'áudio que falha pede para escrever': async t => {
     t.audioFalha = true; t.respostas.push(R({ resposta: 'Pode escrever?', pedido: pedido({ itens: [] }) }));
     await t.meta(audio); await ate(() => t.disse('Pode escrever?'), 'pedido');

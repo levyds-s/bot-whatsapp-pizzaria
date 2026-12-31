@@ -271,9 +271,19 @@ await t('com sabor ou tamanho em aberto, não mostra a comanda nem fecha sozinho
 await t('repetir o troco não anuncia o pedido de novo',async()=>{
   const p=X({pagamento:'dinheiro',trocoPara:100}),c=nova();await vai(c,'x-egg, rua 9 120, troco pra 100',{pedido:p});await vai(c,'sim');assert.equal(c.estado,'conferir');
   const x=await vai(c,'troco pra 100',{pedido:p,clienteConfirmou:true});assert(!x.includes('Prontinho')&&x.includes('já está anotado'),x);assert.equal(c.estado,'conferir')});
-await t('pagamento dividido chama uma pessoa e não cobra tudo no Pix',async()=>{
-  for(const f of ['x-egg rua 9 120. 20 vai ser no pix, 10 vai ser no cartão e 1 real em espécie','metade no pix e metade no dinheiro']){const c=nova(),x=await vai(c,f,{pedido:X()});assert.equal(c.estado,'atendente',f);assert(c.motivo.includes('dividir')&&!x.includes('br.gov'),x)}
-  for(const f of ['x-egg, rua 9 120 pix','x-egg rua 9 120, troco pra 50 dinheiro','rua 9 120 pix ou cartão']){const c=nova();await vai(c,f,{pedido:X()});assert.equal(c.estado,'bot',f)}});
+await t('pagamento dividido: valores, Pix só da parte, troco só do dinheiro',async()=>{
+  const F={cartao:'1,00',...PIX},diz=async(c,f,o={})=>{const n=c.msgs.length+1;c.msgs.push({de:'cliente',texto:f});await responder(c,F,fila(...[1,2].map(()=>R({pedido:c.pedido,...o}))));return c.msgs.slice(n).map(m=>m.texto).join('|')};
+  // [fala, partes esperadas] com x-egg entregue: R$ 12,00, ou R$ 13,00 com cartão
+  for(const [f,...e] of [['metade no pix e metade no dinheiro, sem troco','R$ 6,00 no Pix e R$ 6,00 em dinheiro'],['5 vai ser no pix e 7 vai ser no cartão','R$ 5,00 no Pix e R$ 8,00 no cartão'],['no pix 5 e no dinheiro 7, sem troco','R$ 5,00 no Pix e R$ 7,00 em dinheiro'],['7,50 no pix e o resto no débito','R$ 7,50 no Pix e R$ 5,50 no cartão de débito'],['5 no pix e o resto em dinheiro, troco pra 10','R$ 5,00 no Pix e R$ 7,00 em dinheiro (troco para R$ 10,00)']]){
+    const c=nova(),x=await diz(c,'x-egg, rua 9 120. '+f,{pedido:X()});assert(x.includes(e[0])&&x.includes('Tudo certo?'),f+': '+x);assert(!x.includes('br.gov'))}
+  let c=nova(),x=await diz(c,'x-egg, rua 9 120. uma parte no pix e outra no dinheiro',{pedido:X()});assert(x.includes('R$ 12,00')&&x.includes('Quanto vai ser no Pix e quanto em dinheiro?'),x);
+  x=await diz(c,'5 no pix');assert(x.includes('troco?'),x);x=await diz(c,'não');assert(x.includes('R$ 5,00 no Pix e R$ 7,00 em dinheiro')&&!x.includes('troco para'),x);
+  assert.equal(c.estado,'conferir');const pix=c.msgs.find(m=>m.tipo==='pix');assert.equal(pix.pix.total,500);assert(pix.texto.includes('54045.00'),pix.texto);assert(x.includes('R$ 12,00'),x);
+  c=nova();x=await diz(c,'x-egg, rua 9 120. 5 no pix e 20 no cartão',{pedido:X()});assert(x.includes('Quanto vai ser'),x);x=await diz(c,'5 no pix');assert(x.includes('R$ 5,00 no Pix e R$ 8,00 no cartão'),x);
+  x=await diz(c,'melhor tudo no pix',{pedido:X()});assert(!c.pedido.divide&&c.pedido.pagamento==='pix',x);
+  c=nova();x=await diz(c,'x-egg, rua 9 120. dá pra dividir o pagamento?',{pedido:X({pagamento:null})});assert(x.includes('Quanto vai ser em cada uma'),x);x=await diz(c,'5 no pix e o resto no cartão');assert(x.includes('R$ 8,00 no cartão'),x);
+  c=nova();await diz(c,'x-egg rua 9 120. 5 no pix, 6 no cartão e 1 real em espécie',{pedido:X()});assert.equal(c.estado,'atendente');
+  for(const f of ['x-egg, rua 9 120 pix','x-egg rua 9 120, troco pra 50 dinheiro','rua 9 120 pix ou cartão']){const c=nova();await vai(c,f,{pedido:X()});assert.equal(c.estado,'bot',f);assert(!c.pedido.divide,f)}});
 await t('quadra dita depois entra no endereço',async()=>{
   const c=nova();await vai(c,'x-egg, rua 9 120',{pedido:X({endereco:'Rua 9, 120',pagamento:null})});const x=await vai(c,'Quadra i',{resposta:'Anotado a quadra também!'});assert.equal(c.pedido.endereco,'Rua 9, 120, quadra I');assert(x.includes('quadra I'),x);
   for(const [f,e] of [['rua 9, quadra h, 120','Rua 9, Quadra H, 120'],['rua 9 120, perto da quadra de esportes','Rua 9, 120']]){const d=nova();await vai(d,'x-egg pix '+f,{pedido:X({endereco:e})});assert.equal(d.pedido.endereco,e)}});

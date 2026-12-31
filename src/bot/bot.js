@@ -53,7 +53,7 @@ globalThis.Bot = (() => {
     for (const x of s) { crc ^= x.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) crc = (crc & 0x8000 ? crc << 1 ^ 0x1021 : crc << 1) & 0xffff; }
     return s + crc.toString(16).toUpperCase().padStart(4, '0');
   }
-  const cobranca = (v, cfg) => codigoPix({ chave: cfg.pix, valor: v.total, nome: cfg.pixNome || undefined, cidade: cfg.pixCidade || undefined });
+  const cobranca = (v, cfg) => codigoPix({ chave: cfg.pix, valor: v.pix ?? v.total, nome: cfg.pixNome || undefined, cidade: cfg.pixCidade || undefined });
   /** Mensagem de cobrança: o código e o que o cartão do WhatsApp mostra. null se a chave não serve. */
   function mensagemPix(total, cfg) {
     const texto = cobranca({ total }, cfg), chave = chavePix(cfg.pix);
@@ -161,9 +161,56 @@ globalThis.Bot = (() => {
     return endereco === p.endereco ? p : { ...p, endereco };
   }
   // "20 no Pix e 10 no cartão": a comanda e a cobrança só têm uma forma de pagamento.
-  function pagamentoDividido(fala) {
-    const formas = [...fala.matchAll(/\b(?:\d+|metade|parte|resto|restante|outra parte)(?: (?!pix|cartao|dinheiro|especie|debito|credito|ou)[a-z]\w*){0,4} (pix|cartao|dinheiro|especie|debito|credito)\b/g)].map(m => ({ especie: 'dinheiro', debito: 'cartao', credito: 'cartao' })[m[1]] ?? m[1]);
-    return new Set(formas).size > 1;
+  // p.divide guarda as duas formas: [{ forma, valor }], valor em centavos, 'metade' ou null (o que sobrar).
+  const FORMA = 'pix|cartao de credito|cartao de debito|cartao|dinheiro|especie|debito|credito', FORMAS = new RegExp(`\\b(${FORMA})\\b`, 'g');
+  const CARTOES = ['cartao', 'credito', 'debito'], qualForma = f => ({ especie: 'dinheiro', 'cartao de credito': 'credito', 'cartao de debito': 'debito' })[f] ?? f;
+  const QUANTO_CADA = 'Quanto vai ser', DIVIDIR = /\bdivid\w*\b.{0,25}\bpagamento\b|\bpagamento\b.{0,25}\bdivid\w*\b|\b(?:em|de|com) (?:duas|dois|2) (?:formas|jeitos)\b/;
+  const naForma = f => ({ pix: 'no Pix', dinheiro: 'em dinheiro', cartao: 'no cartão', credito: 'no cartão de crédito', debito: 'no cartão de débito' })[f];
+  // "12,50" vira "12v50" para o norm não separar os centavos.
+  const comCentavos = t => norm(String(t).replace(/(\d)[.,](\d{1,2})(?!\d)/g, '$1v$2'));
+  const quantia = q => /^\d/.test(q) ? Math.round(parseFloat(q.replace('v', '.')) * 100) : q === 'metade' ? 'metade' : null;
+  /** As formas e os valores que o cliente disse para dividir. Uma forma só, sem valor, não divide nada. */
+  function partesDitas(texto, perguntamos) {
+    const t = comCentavos(texto), vistas = new Map(), por = (f, q) => vistas.has(qualForma(f)) || vistas.set(qualForma(f), quantia(q));
+    const antes = [...t.matchAll(new RegExp(`\\b(${FORMA}) (?:uns |de |da |r )?(\\d+(?:v\\d+)?|metade)\\b`, 'g'))]; // "no pix 20 e no dinheiro 10"
+    const depois = [...t.matchAll(new RegExp(`\\b(\\d+(?:v\\d+)?|metade|parte|resto|restante|outra)(?: (?!pix|cartao|dinheiro|especie|debito|credito|ou\\b|metade|parte|resto|outra)[a-z]\\w*){0,4} (${FORMA})\\b`, 'g'))];
+    if (new Set(antes.map(m => qualForma(m[1]))).size > 1) for (const [, f, q] of antes) por(f, q);
+    else for (const [, q, f] of depois) por(f, q);
+    if (vistas.size < 2 && (perguntamos || DIVIDIR.test(t))) { for (const [f] of t.matchAll(FORMAS)) por(f, ''); if (perguntamos && /\b(?:cada|meio a meio|metade)\b/.test(t)) for (const f of vistas.keys()) vistas.set(f, 'metade'); }
+    return [...vistas].map(([forma, valor]) => ({ forma, valor }));
+  }
+  /** Quanto vai em cada forma com este total, ou null se ainda não dá para saber. */
+  function partesDe(p, total, maquina) {
+    if (p.divide?.length !== 2) return null;
+    const [a, b] = p.divide, meio = Math.ceil(total / 2);
+    let x = a.valor === 'metade' ? meio : a.valor, y = b.valor === 'metade' ? total - (a.valor === 'metade' ? meio : total - meio) : b.valor;
+    if (x === null && y === null) return null;
+    if (x === null) x = total - y; else if (y === null) y = total - x;
+    // Ele fez a conta sem a taxa da máquina: ela vai na parte do cartão.
+    if (maquina && x + y + maquina === total) { if (CARTOES.includes(a.forma)) x += maquina; else y += maquina; }
+    return x + y === total && x > 0 && y > 0 ? [{ forma: a.forma, valor: x }, { forma: b.forma, valor: y }] : null;
+  }
+  const dizPartes = (partes, troco) => partes.map(x => `${brl(x.valor)} ${naForma(x.forma)}${x.forma === 'dinheiro' && troco ? ` (troco para ${brl(troco)})` : ''}`).join(' e ');
+  /** Atualiza a divisão com o que o cliente acabou de dizer. */
+  function comDivisao(c, p, texto) {
+    const perguntamos = c.msgs.findLast(m => m.de !== 'cliente')?.texto?.includes(QUANTO_CADA), t = norm(texto), ditas = partesDitas(texto, perguntamos), era = c.pedido.divide;
+    let divide = era;
+    if (ditas.length === 2) divide = ditas;
+    else if (era && ditas.length === 1 && ditas[0].valor !== null && era.some(x => x.forma === ditas[0].forma)) divide = era.map(x => x.forma === ditas[0].forma ? ditas[0] : { ...x, valor: null });
+    else if (era && perguntamos && /\b(?:cada|meio a meio|metade)\b/.test(t)) divide = era.map(x => ({ ...x, valor: 'metade' }));
+    else if (era) { // "melhor tudo no pix": não divide mais
+      const so = new Set([...t.matchAll(FORMAS)].map(m => qualForma(m[1])));
+      if (so.size === 1 && !texto.includes('?') && !/\d|\b(?:troco|parte|resto|comprovante|chave|codigo|paguei|mandei|enviei|fiz|manda)\b/.test(t)) { const { divide: _, ...q } = p, f = [...so][0]; return { ...q, pagamento: f, trocoPara: f === 'dinheiro' ? p.trocoPara : null }; }
+    }
+    if (!divide) return p;
+    // A forma principal decide a taxa e a conferência na comanda: cartão, depois Pix.
+    const q = { ...p, divide, pagamento: divide.find(x => CARTOES.includes(x.forma))?.forma ?? 'pix' };
+    if (!divide.some(x => x.forma === 'dinheiro')) q.trocoPara = null;
+    else {
+      const troco = comCentavos(texto).match(/\btroco (?:pra|para|p|de) (\d+(?:v\d+)?)\b/)?.[1], pediu = /\btroco\?/i.test(c.msgs.findLast(m => m.de !== 'cliente')?.texto ?? '');
+      q.trocoPara = troco ? quantia(troco) / 100 : /\b(?:sem|nao precisa(?: de)?|nao quero|nao) troco\b/.test(t) || pediu && /^(?:nao|nn|n)\b/.test(t) ? 0 : pediu && /^(?:r )?\d+(?:v\d+)?(?: reais)?$/.test(comCentavos(texto)) ? quantia(comCentavos(texto).match(/\d+(?:v\d+)?/)[0]) / 100 : Number(p.trocoPara) > 0 ? p.trocoPara : era ? c.pedido.trocoPara : null; // o 0 da IA não vale: ela preenche assim no Pix
+    }
+    return q;
   }
   // ---- Bebida e preço que a IA cita de memória ----
   const MARCAS = ['cajuina laranja', 'cajuina zero', 'cajuina', 'coca cola', 'coca', 'guarana', 'pepsi'], MEDIDA = '(lata|[1-9] ?(?:l|litros?)|\\d{3} ?ml)';
@@ -240,7 +287,7 @@ globalThis.Bot = (() => {
   const ficouAssim = (era, p, v) => {
     const itens = v.linhas.map(x => `${x.qtd}x ${x.nome}${x.obs ? ` (${x.obs})` : ''}`).join(', '), onde = x => JSON.stringify([x.tipo, x.endereco, x.bairro, x.referencia, x.cliente]);
     const lista = x => JSON.stringify(validar(x, {}).linhas);
-    return [lista(era) !== lista(p) && `Certo, ficou assim: ${itens}.`, onde(era) !== onde(p) && (p.tipo === 'entrega' ? `Entrega em ${[p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', ')}.` : `Retirada na pizzaria, em nome de ${p.cliente}.`), era.pagamento && era.pagamento !== p.pagamento && p.pagamento && `Pagamento: ${PAG[p.pagamento].toLowerCase()}.`, p.obs && p.obs !== era.obs && `Anotei também: ${p.obs}.`].filter(Boolean).join('\n');
+    return [lista(era) !== lista(p) && `Certo, ficou assim: ${itens}.`, onde(era) !== onde(p) && (p.tipo === 'entrega' ? `Entrega em ${[p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', ')}.` : `Retirada na pizzaria, em nome de ${p.cliente}.`), v.partes ? JSON.stringify(era.divide) !== JSON.stringify(p.divide) && `Pagamento: ${dizPartes(v.partes, v.troco)}.` : era.pagamento && (era.divide || era.pagamento !== p.pagamento) && p.pagamento && `Pagamento: ${PAG[p.pagamento].toLowerCase()}.`, p.obs && p.obs !== era.obs && `Anotei também: ${p.obs}.`].filter(Boolean).join('\n');
   };
   // Na retirada, sai a frase que pede o endereço ou fala da entrega, e entra a que pede o que falta.
   function semEndereco(texto, v, p) {
@@ -381,7 +428,8 @@ globalThis.Bot = (() => {
     }
     if (p.pagamento && !PAG[p.pagamento]) erros.push('Forma de pagamento inválida');
     const subtotal = linhas.reduce((a, l) => a + l.total, 0), maquina = ['cartao', 'credito', 'debito'].includes(p.pagamento) ? taxaCartao(cfg) : 0, total = subtotal + taxa + maquina;
-    const troco = p.pagamento === 'dinheiro' && p.trocoPara != null ? Math.round(Number(p.trocoPara) * 100) : null;
+    const partes = partesDe(p, total, maquina), especie = p.divide ? partes?.find(x => x.forma === 'dinheiro')?.valor : total, emDinheiro = p.divide ? p.divide.some(x => x.forma === 'dinheiro') : p.pagamento === 'dinheiro';
+    const troco = emDinheiro && p.trocoPara != null ? Math.round(Number(p.trocoPara) * 100) : null;
     const falta = [];
     if (!linhas.length) falta.push('itens');
     if (!p.tipo) falta.push('entrega ou retirada');
@@ -390,11 +438,12 @@ globalThis.Bot = (() => {
     if (p.tipo === 'entrega') { if (!p.endereco) falta.push('rua e número'); if (!p.bairro) falta.push('bairro'); }
     // Quem vem buscar pode pagar na hora (Levy, 30/12): a forma e o troco só fazem falta na entrega.
     if (!p.pagamento && p.tipo !== 'retirada') falta.push('forma de pagamento');
-    if (p.pagamento === 'dinheiro' && p.tipo !== 'retirada' && troco === null) falta.push('se precisa de troco');
+    if (emDinheiro && p.tipo !== 'retirada' && troco === null) falta.push('se precisa de troco');
+    if (p.divide && !partes) falta.push('quanto vai em cada forma de pagamento');
     // Troco abaixo do total só é erro com o pedido completo; antes disso o total ainda muda.
-    if (troco && troco < total && !falta.length) erros.push(`Troco para ${brl(troco)} é menor que o total. Pergunte de novo`);
-    return { erros, linhas, bairro, taxa, maquina, subtotal, total, troco, falta, completo: !erros.length && !falta.length,
-      mostravel: !erros.length && falta.every(f => f === 'forma de pagamento' || f === 'se precisa de troco') };
+    if (troco && troco < especie && !falta.length) erros.push(`Troco para ${brl(troco)} é menor que o total. Pergunte de novo`);
+    return { erros, linhas, bairro, taxa, maquina, subtotal, total, troco, partes, especie, pix: p.divide ? partes?.find(x => x.forma === 'pix')?.valor ?? 0 : p.pagamento === 'pix' ? total : 0, falta, completo: !erros.length && !falta.length,
+      mostravel: !erros.length && falta.every(f => f === 'forma de pagamento' || f === 'se precisa de troco' || f === 'quanto vai em cada forma de pagamento') };
   }
 
   function comanda(p, v) {
@@ -405,7 +454,8 @@ globalThis.Bot = (() => {
     // A tabela diz "só de dia" no Bôto, mas a casa entrega à noite também (Levy, 30/12).
     if (p.tipo === 'entrega') l.push([p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', '));
     else l.push('Retirada na pizzaria' + (p.cliente ? `, em nome de ${p.cliente}` : ''));
-    if (p.pagamento) l.push(PAG[p.pagamento] + (p.tipo === 'retirada' && p.pagamento !== 'pix' ? ', na retirada' : '') + (v.troco ? `, troco para ${brl(v.troco)}` : ''));
+    if (v.partes) l.push(dizPartes(v.partes, v.troco));
+    else if (p.pagamento) l.push(PAG[p.pagamento] + (p.tipo === 'retirada' && p.pagamento !== 'pix' ? ', na retirada' : '') + (v.troco ? `, troco para ${brl(v.troco)}` : ''));
     else if (p.tipo === 'retirada') l.push('Pagamento na retirada');
     if (p.obs) l.push(p.obs);
     l.push('', `*Total: ${brl(v.total)}*${p.tipo === 'entrega' ? ' com a entrega' : ''}`);
@@ -416,7 +466,8 @@ globalThis.Bot = (() => {
   const lerValores = t => [...String(t).matchAll(/(?:R\$\s*)(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g)].map(m => +m[1].replaceAll('.', '') * 100 + +(m[2] ?? '0').padEnd(2, '0'));
   function valoresEstranhos(texto, v, cliente) {
     const ok = new Set([v.subtotal, v.total, v.taxa, v.maquina, v.total - v.maquina, ...v.linhas.flatMap(l => [l.total, l.total / l.qtd])]);
-    if (v.troco) ok.add(v.troco).add(v.troco - v.total);
+    if (v.troco) ok.add(v.troco).add(v.troco - v.especie);
+    for (const x of v.partes ?? []) ok.add(x.valor);
     for (const i of CARDAPIO.itens) for (const c of Object.values(i.precos)) ok.add(c);
     for (const b of CARDAPIO.bairros) ok.add(b.taxa);
     for (const m of String(cliente).matchAll(/\d+(?:[.,]\d{1,2})?/g)) ok.add(Math.round(+m[0].replace(',', '.') * 100));
@@ -502,10 +553,10 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   }
 
   // Se o preço mudar no app no meio da conversa, o cliente vê o pedido de novo antes de confirmar.
-  const marca = p => JSON.stringify([(v => v.subtotal + v.taxa)(validar(p, {})), p.tipo, p.cliente, p.endereco, p.referencia, p.bairro, p.obs, p.itens]);
+  const marca = p => JSON.stringify([(v => v.subtotal + v.taxa)(validar(p, {})), p.tipo, p.cliente, p.endereco, p.referencia, p.bairro, p.obs, p.itens, ...(p.divide ? [p.divide] : [])]);
   const ANOTADO = (p, v, cfg, antes) => {
-    const total = `Prontinho, pedido anotado! 🧡 O total${v.maquina ? ' no cartão' : ''} fica em *${brl(v.total)}*.`;
-    if (p.pagamento !== 'pix') return total + (!p.pagamento ? '\n\nVocê paga quando vier buscar.' : '') + (antes ? '\n\nPode desconsiderar o código Pix que mandei antes. Se já pagou, me avisa.' : '') + '\n\nJá já alguém da equipe confirma por aqui.';
+    const total = `Prontinho, pedido anotado! 🧡 O total${v.maquina && !v.partes ? ' no cartão' : ''} fica em *${brl(v.total)}*${v.partes ? `: ${dizPartes(v.partes, v.troco)}` : ''}.`;
+    if (!v.pix) return total + (!p.pagamento ? '\n\nVocê paga quando vier buscar.' : '') + (antes ? '\n\nPode desconsiderar o código Pix que mandei antes. Se já pagou, me avisa.' : '') + '\n\nJá já alguém da equipe confirma por aqui.';
     const codigo = cobranca(v, cfg);
     if (codigo && antes) return total + '\n\n' + (codigo === antes ? 'O Pix continua com o mesmo valor. Se você já pagou, não precisa pagar de novo.' : 'Use só este código Pix novo. Se você já pagou o anterior, *não pague este*: me avisa que a equipe acerta a diferença.') + '\n\nO comprovante é por aqui mesmo.';
     if (codigo) return total + '\n\nVou mandar o código Pix aqui embaixo, já com o valor. É só copiar e colar no app do seu banco.\n\nDepois me manda o comprovante, que o pedido vai para o preparo.';
@@ -598,23 +649,24 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   function voltarAoConfirmado(c) { Object.assign(c, { estado: 'cozinha', pedido: c.altera.pedido, valorPix: c.altera.pix, motivo: '' }); delete c.altera; delete c.outro; }
   /** A equipe aceitou a mudança. No Pix, cobra só a diferença: serve para quem já pagou e para quem ainda vai pagar o primeiro. */
   function mudancaAceita(c, cfg) {
-    const v = validar(c.pedido, cfg), a = c.altera, falta = v.total - a.total, eraPix = a.pedido.pagamento === 'pix', pix = c.pedido.pagamento === 'pix';
+    const v = validar(c.pedido, cfg), a = c.altera, era = validar(a.pedido, cfg).pix, falta = v.pix - era, eraPix = era > 0, pix = v.pix > 0;
     const msgs = [], fala = t => msgs.push({ de: 'bot', texto: t, hora: Date.now() }), oi = `Deu certo, a equipe mudou seu pedido! 🍕\n\nO total agora é *${brl(v.total)}*.`;
     delete c.altera;
     if (!pix) fala(oi + (eraPix ? '\n\nSe você já tinha pago no Pix, me avisa que a equipe acerta com você.' : ''));
-    else if (eraPix && falta < 0) { c.valorPix = a.pix ?? a.total; fala(`${oi}\n\nSe você já pagou, a equipe acerta com você a diferença de ${brl(-falta)}. Se ainda não pagou, pague só o novo total.`); }
-    else if (eraPix && !falta) { c.valorPix = a.pix ?? a.total; fala(`${oi} O Pix continua o mesmo.`); }
+    else if (eraPix && falta < 0) { c.valorPix = a.pix ?? era; fala(`${oi}\n\nSe você já pagou, a equipe acerta com você a diferença de ${brl(-falta)}. Se ainda não pagou, pague só o novo total.`); }
+    else if (eraPix && !falta) { c.valorPix = a.pix ?? era; fala(`${oi} O Pix continua o mesmo.`); }
     else {
-      const valor = eraPix ? falta : v.total, m = mensagemPix(valor, cfg);
+      const valor = eraPix ? falta : v.pix, m = mensagemPix(valor, cfg);
       c.valorPix = valor;
-      fala(`${oi}\n\n${eraPix ? `Falta só a diferença de *${brl(falta)}*. O Pix de antes continua valendo.` : 'O pagamento ficou no Pix.'}${m ? ' Vou mandar o código aqui embaixo.' : cfg.pix ? ` Chave Pix: *${cfg.pix}*` : ' Já te mandam a chave Pix.'}\n\nDepois me manda o comprovante por aqui.`);
+      fala(`${oi}\n\n${eraPix ? `Falta só a diferença de *${brl(falta)}*. O Pix de antes continua valendo.` : v.partes ? `No Pix ficam *${brl(v.pix)}*.` : 'O pagamento ficou no Pix.'}${m ? ' Vou mandar o código aqui embaixo.' : cfg.pix ? ` Chave Pix: *${cfg.pix}*` : ' Já te mandam a chave Pix.'}\n\nDepois me manda o comprovante por aqui.`);
       if (m) { msgs.push(m); c.cobrado = m.texto; }
     }
     c.msgs.push(...msgs);
     return msgs;
   }
   const naoMudou = (c, cfg, porque) => `${porque} Seu pedido continua como estava, com o total de *${brl(validar(c.pedido, cfg).total)}*.`;
-  const ALTERADO = (c, v) => `Anotei a mudança! 🧡 O total ${v.total === c.altera.total ? 'continua' : 'passa a ser'} *${brl(v.total)}*.\n\nComo seu pedido já tinha sido confirmado, a equipe vai ver se ainda dá tempo de mudar. Eu te aviso por aqui.${c.pedido.pagamento === 'pix' && c.altera.pedido.pagamento === 'pix' && v.total > c.altera.total ? '\n\nPor enquanto não pague nada a mais: se der certo, eu mando só a diferença.' : c.altera.pedido.pagamento === 'pix' && c.pedido.pagamento !== 'pix' ? '\n\nSe ainda não pagou o Pix, espere a resposta da equipe. Se já pagou, me avisa.' : ''}`;
+  const temPix = p => p.divide ? p.divide.some(x => x.forma === 'pix') : p.pagamento === 'pix';
+  const ALTERADO = (c, v) => `Anotei a mudança! 🧡 O total ${v.total === c.altera.total ? 'continua' : 'passa a ser'} *${brl(v.total)}*.\n\nComo seu pedido já tinha sido confirmado, a equipe vai ver se ainda dá tempo de mudar. Eu te aviso por aqui.${temPix(c.pedido) && temPix(c.altera.pedido) && v.total > c.altera.total ? '\n\nPor enquanto não pague nada a mais: se der certo, eu mando só a diferença.' : temPix(c.altera.pedido) && !temPix(c.pedido) ? '\n\nSe ainda não pagou o Pix, espere a resposta da equipe. Se já pagou, me avisa.' : ''}`;
 
   /** Outro pedido na mesma conversa: a IA lê só daqui para a frente, para não juntar com o anterior. O endereço continua. */
   function abrirOutro(c, desde) {
@@ -665,7 +717,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // "Certo", "beleza", "ok" depois do pedido: não precisa de resposta, e cada uma é cobrada.
     if ((min !== null && min <= PRAZO || c.estado === 'conferir' && c.msgs[i - 1]?.de === 'bot' && !/\?\s*$/.test(c.msgs[i - 1].texto ?? '')) && SO_VALEU.test(t) && !/obrigad|brigad|obg|valeu|vlw|^nao/.test(t)) return { silencio: true };
     // Pedido anotado, esperando a equipe: só o prazo. O resto segue como antes.
-    if (c.estado === 'conferir' && c.pedido.pagamento === 'pix' && !c.altera && novas.length && novas.every(m => m.midia && /^\[(?:Imagem|Documento)\]$/.test(m.texto))) return r('Recebi, obrigado! 🧡\n\nA equipe confere o comprovante e confirma seu pedido por aqui.');
+    if (c.estado === 'conferir' && validar(c.pedido, cfg).pix > 0 && !c.altera && novas.length && novas.every(m => m.midia && /^\[(?:Imagem|Documento)\]$/.test(m.texto))) return r('Recebi, obrigado! 🧡\n\nA equipe confere o comprovante e confirma seu pedido por aqui.');
     if (c.estado === 'conferir') return t.length < 60 && CADE.test(t) && !PROBLEMA.test(t) && !PEDE_PIX.test(t) && !JA_PAGOU.test(t) && !c.pedido.itens.some(x => t.includes(norm(x.nome))) ? r(`Seu pedido já está com a equipe, que confirma por aqui.\n\n${prazo}`) : null;
     if (c.altera && c.estado === 'bot' && DEIXA.test(t)) { voltarAoConfirmado(c); return r('Tudo bem! Seu pedido continua como estava.'); }
     if (min === null || ALERGIA.test(t)) return null;
@@ -675,7 +727,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (/\b(?:descontos?|cento|encomendas?)\b/.test(t)) return r('Isso é com uma pessoa da equipe. Vou chamar alguém para ver com você. É só um pouquinho.', `Depois do pedido confirmado, o cliente pediu: "${novas.map(m => m.texto).join(' ').slice(0, 200)}"`);
     if (novas.every(m => m.midia && /^\[(?:Imagem|Documento)\]$/.test(m.texto))) return r('Recebi, obrigado! Se for o comprovante, a equipe confere.\n\nSe for algum problema com o pedido, me conta aqui.');
     if (SO_VALEU.test(t)) return r(/obrigad|brigad|obg|valeu|vlw/.test(t) ? 'Por nada! 🧡 Qualquer coisa, é só chamar.' : 'Combinado! 🧡 Qualquer coisa, é só chamar.');
-    if (c.pedido.pagamento === 'pix' && PEDE_PIX.test(t) && !JA_PAGOU.test(t) && /\b(?:manda\w*|envia\w*|qual|cade|nao (?:recebi|chegou|veio)|de novo|copia)\b/.test(t) && mensagemPix(c.valorPix ?? validar(c.pedido, cfg).total, cfg)) return { ...r('Claro! Vou mandar o Pix de novo aqui embaixo, já com o valor.'), pix: c.valorPix ?? validar(c.pedido, cfg).total };
+    if (validar(c.pedido, cfg).pix > 0 && PEDE_PIX.test(t) && !JA_PAGOU.test(t) && /\b(?:manda\w*|envia\w*|qual|cade|nao (?:recebi|chegou|veio)|de novo|copia)\b/.test(t) && mensagemPix(c.valorPix ?? validar(c.pedido, cfg).pix, cfg)) return { ...r('Claro! Vou mandar o Pix de novo aqui embaixo, já com o valor.'), pix: c.valorPix ?? validar(c.pedido, cfg).pix };
     if (t.length < 80 && CADE.test(t)) return min <= PRAZO ? r(`Seu pedido já foi confirmado e está em andamento.\n\n${prazo}`) : r('Desculpa a demora! Vou chamar uma pessoa da equipe para ver como está seu pedido. É só um pouquinho.', `O cliente pergunta do pedido, confirmado há ${min > 1440 ? 'mais de um dia' : min + ' minutos'}.`);
     if (t.length < 80 && JA_PAGOU.test(t) && !/\bnao\b/.test(t) && !perguntou(c)) return r('Obrigado! A equipe confere o comprovante.');
     if (min > (TROCA.test(t) ? 2 * PRAZO : PRAZO) || SEPARADO.test(t)) { abrirOutro(c, i); return null; }
@@ -699,7 +751,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (typeof r?.atencao === 'string' && r.atencao.trim() && !notas.includes(r.atencao.trim())) notas.push(r.atencao.trim());
     c.notas = notas.slice(-6);
     const p = c.pedido;
-    c.resumo = [ficou ? `Quer ${ficou}${p.tipo ? `, para ${p.tipo}` : ''}${p.pagamento ? `. Pagamento: ${PAG[p.pagamento]}` : p.tipo === 'retirada' ? '. Paga na retirada' : ''}.` : 'Ainda sem pedido.', ...c.notas].join(' ');
+    c.resumo = [ficou ? `Quer ${ficou}${p.tipo ? `, para ${p.tipo}` : ''}${p.divide ? `. Pagamento dividido: ${p.divide.map(x => PAG[x.forma]).join(' e ')}` : p.pagamento ? `. Pagamento: ${PAG[p.pagamento]}` : p.tipo === 'retirada' ? '. Paga na retirada' : ''}.` : 'Ainda sem pedido.', ...c.notas].join(' ');
   }
   async function conversar(c, cfg, perguntar, pronta) {
     if (pronta?.silencio) return pronta;
@@ -737,8 +789,9 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (p.tipo === 'entrega' && p.endereco && pagaAi(c) && !/pagar na pizzaria/i.test(p.obs)) p.obs = [p.obs, 'Vai pagar na pizzaria'].filter(Boolean).join('. ');
       // A equipe ofereceu o misto e o cliente disse "pode ser": a IA anotava "sem carne de sol" por conta própria.
       if (SO_SIM.test(novas) && c.msgs.findLast(m => m.de !== 'cliente')?.de === 'atendente' && !/\bsem\b/.test(norm(falasCliente))) p.itens = p.itens.map(i => /^sem\b/.test(norm(i?.obs)) ? { ...i, obs: '' } : i);
-      if (p.tipo === 'retirada' && p.pagamento === 'pix' && pagaLa(c)) p = { ...p, pagamento: null };
-      if (c.pedido.pagamento && SO_ACEITA.test(novas)) p = { ...p, pagamento: c.pedido.pagamento, trocoPara: c.pedido.trocoPara };
+      if (min === null || c.pedido.divide) p = comDivisao(c, p, c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
+      if (p.tipo === 'retirada' && p.pagamento === 'pix' && !p.divide && pagaLa(c)) p = { ...p, pagamento: null };
+      if (c.pedido.pagamento && SO_ACEITA.test(novas)) p = { ...p, pagamento: c.pedido.pagamento, trocoPara: c.pedido.trocoPara, divide: c.pedido.divide };
       semLado = ladoEmDuvida(c, p, cfg); if (semLado) p.bairro = '';
       if (soSim && marca(semObs(p)) === marca(semObs(c.pedido))) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
       if (r?.clienteConfirmou === true && c.mostrada && c.mostrada === marca(c.pedido) && marca(semObs(p)) === marca(semObs(c.pedido)) && !obsPedida(novas, c.pedido, p)) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
@@ -780,14 +833,15 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (fotos.length) c.msgs.push({ de: 'bot', tipo: 'cardapio', fotos, texto: `(foto do cardápio: ${fotos.length < FOTOS.length ? fotos.join(', ') : 'completo'})`, hora: Date.now() });
     };
     // O código vai sozinho em uma mensagem, para o cliente copiar inteiro.
-    const cobrar = (valor = v.total) => {
+    const cobrar = (valor = v.pix) => {
       if (c.altera) return; // a diferença só é cobrada se a equipe aceitar a mudança
-      const m = p.pagamento === 'pix' && mensagemPix(valor, cfg);
+      const m = v.pix > 0 && mensagemPix(valor, cfg);
       if (m) c.msgs.push(m);
       c.cobrado = m ? m.texto : '';
     };
     const anotado = () => c.altera ? ALTERADO(c, v) : ANOTADO(p, v, cfg, c.cobrado);
-    if (pagamentoDividido(novas) && !alergia && min === null && c.estado === 'bot') { erros = []; p = { ...p, pagamento: null, trocoPara: null }; r = { ...r, resposta: 'Dá para ver isso com a equipe, sim. Vou chamar uma pessoa para combinar o pagamento dividido com você. É só um pouquinho.', atendente: `O cliente quer dividir o pagamento: "${c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ').slice(0, 300)}"` }; }
+    const variasFormas = partesDitas(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')).length;
+    if (variasFormas > 2 && !alergia && min === null) { erros = []; p = { ...p, pagamento: null, trocoPara: null }; r = { ...r, resposta: 'Dá para ver isso com a equipe, sim. Vou chamar uma pessoa para combinar o pagamento com você. É só um pouquinho.', atendente: `O cliente quer dividir o pagamento: "${c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ').slice(0, 300)}"` }; }
     if (typeof r?.resposta === 'string') r.resposta = semRefriInventado(r.resposta, cfg) || r.resposta;
     if (alergia) { erros = []; r = { ...r, resposta: CUIDADO, atendente: 'O cliente falou de alergia ou restrição alimentar. Confira os ingredientes com ele.' }; }
     if (typeof r?.resumo === 'string') c.resumo = r.resumo;
@@ -801,7 +855,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // Troco menor que o total é um engano comum do cliente: pergunta de novo em vez de chamar uma pessoa.
     if (!r?.atendente && erros.length === 1 && erros[0].startsWith('Troco para')) {
       c.pedido = { ...p, trocoPara: null }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
-      dizer(`O total fica em *${brl(v.total)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
+      dizer(`${v.partes ? 'A parte em dinheiro' : 'O total'} fica em *${brl(v.especie)}*, mais do que ${brl(v.troco)}.\n\nVai precisar de troco para quanto?`);
       return r;
     }
     // Pergunta fixa: a IA perguntava "é até a pista mesmo?" ou se despedia como se o pedido estivesse pronto.
@@ -820,6 +874,17 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       c.pedido = { ...p, tipo: null, pagamento: null, trocoPara: null }; c.mostrada = ''; c.motivo = '';
       dizer(`Tá certo, pode pagar aqui sim.\n\n${LEVA_OU}`);
       return r;
+    }
+    // Pagamento dividido: quer dividir e não disse como, ou os valores não fecham com o total.
+    if (!r?.atendente && !erros.length && min === null && (p.divide ? !v.partes && v.mostravel : DIVIDIR.test(novas) && !partesDitas(novas).length)) {
+      const vezes = c.msgs.filter(m => m.de === 'bot' && m.texto?.includes(QUANTO_CADA)).length;
+      if (vezes >= 3) r = { ...r, resposta: CHAMAR, atendente: 'O cliente quer dividir o pagamento e os valores não fecharam com o total.' };
+      else {
+        c.pedido = p; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
+        if (FIM.test(novas)) c.fim = true;
+        dizer(p.divide ? `${vezes ? 'Os valores não fecharam. ' : 'Dá para dividir, sim. '}O total fica em *${brl(v.total)}*.\n\n${QUANTO_CADA} ${p.divide.map(x => naForma(x.forma)).join(' e quanto ')}?` : `Dá para dividir em duas formas, sim.\n\n${QUANTO_CADA} em cada uma: Pix, cartão ou dinheiro?`);
+        return r;
+      }
     }
     const duvidas = r?.atendente || erros.length ? [] : mistosEmDuvida(c, p);
     if (duvidas.length) {
@@ -911,7 +976,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (v.mostravel) {
       // A pergunta do pagamento vai depois da comanda: a da IA, antes dela, repetiria.
       if (!texto.includes('[[COMANDA]]') && !jaVista && !v.completo && !p.pagamento) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !/\b(?:pagar|pagamento|pix|cartao|dinheiro)\b/.test(norm(f))).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-      if (!texto.includes('[[COMANDA]]') && !jaVista) texto += '\n\n[[COMANDA]]\n\n' + (v.completo ? (p.pagamento ? 'Tudo certo?' : PAGAR_LA) : 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?');
+      if (!texto.includes('[[COMANDA]]') && !jaVista) texto += '\n\n[[COMANDA]]\n\n' + (v.completo ? (p.pagamento ? 'Tudo certo?' : PAGAR_LA) : p.divide ? 'Precisa de troco? Para quanto?' : 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?');
       if (texto.includes('[[COMANDA]]')) { c.mostrada = marca(p); c.viu = true; }
     }
     // Pedido completo: uma confirmação só, depois da comanda. Saem as da IA ("Só me confirma se é no Pix mesmo?", "Quer mais alguma coisa?").
@@ -927,5 +992,5 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   }
   /** Mandou arquivo ou disse que pagou depois da cobrança? */
   const falouDoPix = c => c.msgs.slice(c.msgs.findLastIndex(m => m.tipo === 'pix') + 1).some(m => m.de === 'cliente' && (m.midia || JA_PAGOU.test(norm(m.texto))));
-  return { falouDoPix, nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix, querSituacao, mudancaAceita, voltarAoConfirmado, naoMudou };
+  return { falouDoPix, nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix, querSituacao, mudancaAceita, dizPartes, temPix, voltarAoConfirmado, naoMudou };
 })();

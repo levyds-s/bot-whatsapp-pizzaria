@@ -21,7 +21,9 @@ const SEM_PEDIDO = 'Desculpa, não consegui passar seu pedido para a loja, entã
 const LEMBRETE = 'Oi! Seu pedido está guardado, só falta o comprovante do Pix para ele ir para o preparo.\n\nSe já pagou, é só mandar por aqui, viu?';
 const RECUSADO = 'A equipe não conseguiu aceitar seu pedido agora.\n\nUma pessoa vai falar com você por aqui.';
 // O app da comanda exige uma forma de pagamento. Quem paga na retirada vai como dinheiro (sem taxa), com o aviso na observação.
-const paraComanda = p => p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { ...p, ...(!p.pagamento && { pagamento: 'dinheiro', trocoPara: null }), obs: ['PAGA NA RETIRADA' + (p.pagamento ? '' : ', forma a combinar'), p.obs].filter(Boolean).join('. ') };
+// O app só tem um campo para a forma: a divisão vai escrita na observação, que sai impressa, e em "pagamentos", em centavos, para quando ele souber ler.
+const dividido = (p, v) => { const { divide, ...q } = p; return { ...q, trocoPara: null, pagamentos: v.partes.map(x => ({ ...x, ...(x.forma === 'dinheiro' && v.troco && { troco: v.troco }) })), obs: [`PAGAMENTO DIVIDIDO: ${Bot.dizPartes(v.partes, v.troco)}`, p.obs].filter(Boolean).join('. ') }; };
+const paraComanda = (p, v) => p.divide && v.partes ? dividido(p, v) : p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { ...p, ...(!p.pagamento && { pagamento: 'dinheiro', trocoPara: null }), obs: ['PAGA NA RETIRADA' + (p.pagamento ? '' : ', forma a combinar'), p.obs].filter(Boolean).join('. ') };
 // O app da comanda não reabre pedido confirmado. A mudança vai como um pedido que substitui o anterior, e isso sai impresso em OBS.
 const mudanca = (p, a) => a ? { ...p, obs: [`ALTERA O PEDIDO ${a.numero ? 'Nº ' + a.numero : 'ANTERIOR'}: vale só esta comanda, não fazer os dois`, p.obs].filter(Boolean).join('. ') } : p;
 const CONFIRMADO = p => `Pedido confirmado, já estamos preparando! 🍕\n\nA gente avisa quando ${p.tipo === 'retirada' ? 'estiver pronto' : 'sair para entrega'}.`;
@@ -99,7 +101,7 @@ export class Conversa extends DurableObject {
         ...(m.audio && m.id && { audio: true }), ...(m.midia && { midia: m.midia.tipo || 'arquivo' }), ...(m.fotos && { fotos: m.fotos.map(f => `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg`) }) })),
       ...(c.estado === 'conferir' && !s.retida && { comanda: s.comanda, decisao: s.decisao?.acao, avisoDecisao: s.avisoDecisao }),
       ...(s.andamento?.length && { andamento: s.andamento.map(({ indo, ...p }) => ({ ...p, falta: falta(p), indo: !!indo })) }),
-      pedido: c.pedido, conta: { linhas: v.linhas, bairro: v.bairro?.nome ?? '', taxa: v.taxa, maquina: v.maquina, total: v.total, troco: v.troco, falta: v.falta },
+      pedido: c.pedido, conta: { linhas: v.linhas, bairro: v.bairro?.nome ?? '', taxa: v.taxa, maquina: v.maquina, total: v.total, troco: v.troco, falta: v.falta, dividido: v.partes ? Bot.dizPartes(v.partes, v.troco) : '' },
     };
   }
   async #apagarTudo() {
@@ -564,8 +566,8 @@ export class Conversa extends DurableObject {
     s.prazos.desistir = Date.now() + DESISTIR_APOS;
     const audios = s.c.msgs.filter(m => m.audio).map(m => m.texto.replace('[Áudio] ', '')).join(' / ');
     const a = s.c.altera, qual = a?.numero ? `nº ${a.numero}` : 'anterior';
-    const resumo = (a ? `MUDANÇA DE PEDIDO JÁ CONFIRMADO. Se der tempo, confirme este e cancele o ${qual} no app. Se não der, recuse este: o ${qual} continua. O total era ${Bot.brl(a.total)}${a.pedido.pagamento === 'pix' ? ' no Pix; veja se já foi pago' : ''}.\n\n` : '') + s.c.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
-    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: mudanca(paraComanda(s.c.pedido), a) } });
+    const resumo = (a ? `MUDANÇA DE PEDIDO JÁ CONFIRMADO. Se der tempo, confirme este e cancele o ${qual} no app. Se não der, recuse este: o ${qual} continua. O total era ${Bot.brl(a.total)}${Bot.temPix(a.pedido) ? ' no Pix; veja se já foi pago' : ''}.\n\n` : '') + s.c.resumo + (audios ? `\n\nÁudios do cliente, transcritos por programa: ${audios}` : '');
+    s.paraFila.push({ id: s.tarefa, tipo: 'pedido', metodo: 'POST', caminho: '/bot/pedido', corpo: { pedidoId: s.pedidoId, telefone: s.fone, resumo: resumo.slice(0, 2000), total, pedido: mudanca(paraComanda(s.c.pedido, Bot.validar(s.c.pedido, this.#casa())), a) } });
     s.prazos.fila = Date.now();
   }
 
