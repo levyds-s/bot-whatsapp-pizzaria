@@ -214,7 +214,7 @@ globalThis.Bot = (() => {
   // O cliente disse que acabou de pedir.
   const FIM = /\b(?:so isso|isso so|so (?:isso )?mesmo|e so|mais nada|nada mais|nao quero mais|so quero isso|(?:pode|vamos|quero) (?:fechar|finalizar)|por enquanto (?:e )?so)\b|^(?:nao|nn|nada|so|nao (?:obrigad[oa]|obg|valeu)|obrigad[oa])$|^nao (?:so|e so|vai ser|pix|no|em)\b/;
   const SO_FIM = /^(?:(?:nao|nn|nada|so|isso|e|mesmo|mais|por enquanto|obrigad[oa]|obg|valeu|viu|pode fechar|pode finalizar)(?: |$))+$/;
-  const MAIS = /\bmais alguma coisa\b|\balgo mais\b/;
+  const MAIS = /\bmais (?:alguma coisa|algum item|algo)\b|\balgo (?:a )?mais\b/;
   const SO_JEITO = /\b(?:viu|ta|ta bom|ta certo|ta ok|certo|ne|ok|beleza|combinado)$/; // "..., tá bom?" não é pergunta
   function umaConfirmacao(texto, p) {
     const sobra = f => { const n = norm(f);
@@ -306,6 +306,8 @@ globalThis.Bot = (() => {
       if (pago && f.includes('?') && /\b(pix|cartao|credito|debito|dinheiro|pagamento|pagar|troco)\b/.test(n) && !/\b(comprovante|chave)\b/.test(n)) return true;
       // "Ah, vai buscar sim?": repete o que o cliente acabou de dizer.
       if (f.includes('?') && p.tipo === 'retirada' && p.cliente && /\b(?:buscar|retirar|pegar)\b/.test(n) && !/\b(?:hor\w*|quando|nome|pag\w*|minutos)\b/.test(n)) return true;
+      if (p.endereco && !f.includes('?') && /\bfalta\w*\b.*\bendereco\b/.test(n) && !/\b(?:bairro|numero)\b/.test(n)) return true;
+      if (!f.includes('?') && /\bja (?:vou )?(?:deix\w*|separ\w*|reserv\w*)\b.*\b(?:separad\w*|pront\w*|reservad\w*|pedido)\b/.test(n)) return true; // ninguém separou nada ainda
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
       if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
       return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|passei|passando|passar|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
@@ -731,6 +733,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (vemBuscar(c, cfg, p)) p = { ...p, tipo: 'retirada', endereco: '', referencia: '', bairro: '' };
       if (p.tipo === 'retirada' && !p.cliente) p.cliente = nomeDito(c);
       p = comQuadra(c, p);
+      if (!p.pagamento && Number(p.trocoPara) > 0) p.pagamento = 'dinheiro'; // "troco pra 50"
       if (p.tipo === 'entrega' && p.endereco && pagaAi(c) && !/pagar na pizzaria/i.test(p.obs)) p.obs = [p.obs, 'Vai pagar na pizzaria'].filter(Boolean).join('. ');
       // A equipe ofereceu o misto e o cliente disse "pode ser": a IA anotava "sem carne de sol" por conta própria.
       if (SO_SIM.test(novas) && c.msgs.findLast(m => m.de !== 'cliente')?.de === 'atendente' && !/\bsem\b/.test(norm(falasCliente))) p.itens = p.itens.map(i => /^sem\b/.test(norm(i?.obs)) ? { ...i, obs: '' } : i);
@@ -763,6 +766,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       turnos.push({ role: 'assistant', content: JSON.stringify(r ?? {}) }, { role: 'user', content: '[SISTEMA] O cliente ainda não viu essa resposta. Corrija e mande o JSON inteiro de novo:\n- ' + erros.join('\n- ') });
     }
     const dizer = texto => {
+      // Foto só para quem pediu: quem já escolheu o item recebia a do cardápio sem querer.
+      if (p.itens.length && !/\b(?:cardapio|menu|fotos?|imagem|sabor\w*|opc\w*|quais|qual|que tem|tem (?:o )?que|tipos?|lista|precos?|valor\w*|mostra\w*|manda de novo|abriu|abre)\b/.test(novas)) texto = texto.replace(MARCA_FOTO, '').trim() || texto;
       const pedidas = [...texto.matchAll(MARCA_FOTO)].map(m => norm(m[1]));
       let fotos = FOTOS.filter(f => pedidas.includes(f));
       // "Tem pastel de calabresa?": a IA às vezes manda a foto das pizzas. Vale a parte que o cliente falou, se foi uma só.
@@ -875,8 +880,9 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // Mudança em pedido confirmado: a IA ora prometia, ora dizia que não dava. Quem decide é a equipe.
     if (c.altera && v.completo && !jaVista) texto = 'Posso pedir essa mudança para a equipe, que vê se ainda dá tempo. Ficaria assim:\n\n[[COMANDA]]\n\nTudo certo?';
     // A IA ainda pergunta o sabor ou o tamanho: a comanda sairia sem o item, ou com um tamanho que ninguém escolheu, e um "sim" fecharia errado.
-    const pendente = !(c.altera && v.completo) && texto.replace(/\[\[[^\]]*\]\]/g, '\n').split(/\n+|(?<=[.!?])\s+/).some(f => f.includes('?') && /\b(?:tamanho|sabor|sabores|p m ou g)\b/.test(norm(f)) && !/\b(?:outro|mais algum|borda)\b/.test(norm(f)));
-    if (pendente) { c.mostrada = ''; texto = texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n').trim(); dizer(texto); return r; }
+    const pendente = !(c.altera && v.completo) && texto.replace(/\[\[[^\]]*\]\]/g, '\n').split(/\n+|(?<=[.!?])\s+/).some(f => f.includes('?') && /\b(?:tamanho|sabor|sabores|p m ou g)\b|\bmedio\b.*\bou\b|\bou\b.*\bmedio\b/.test(norm(f)) && !/\b(?:outro|mais algum|borda)\b/.test(norm(f)) || /\b(?:falta\w*|preciso)\b.*\b(?:tamanho|sabor)\b/.test(norm(f)));
+    // Uma dúvida por vez: junto com "quer mais alguma coisa?", o "só isso" do cliente fechava com o item errado.
+    if (pendente) { c.mostrada = ''; texto = texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n').split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(f.includes('?') && MAIS.test(norm(f)))).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim(); dizer(texto); return r; }
     if (p.tipo === 'entrega' && !p.endereco && v.linhas.length && !texto.includes('?') && !/\b(?:endereco|rua)\b/.test(norm(texto))) texto += '\n\nMe passa a rua e o número?';
     // O resumo só sai quando o cliente não quer mais nada (Levy, 30/12). Antes disso, o bot anota e pergunta se tem mais.
     if (cfg.resumoNoFim && !c.viu && !c.altera) {
@@ -886,12 +892,15 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       else if (c.perguntado && avancou && !perguntou(c)) c.fim = true; // perguntamos se queria mais, e ele só disse como paga
       if (!c.fim || !v.completo) {
         const quanto = /\b(?:quanto|total|valor|preco|deu)\b/.test(novas);
-        const fora = f => { const n = norm(f); return MAIS.test(n) && f.includes('?') || f.includes('?') && CONFIRMA.test(n) || !quanto && /\btotal\b/.test(n) || v.mostravel && f.includes('?') && /\b(?:pagar|pagamento|pix|cartao|dinheiro|troco)\b/.test(n); };
-        texto = texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n').split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !fora(f)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        const fora = f => { const n = norm(f); return MAIS.test(n) && f.includes('?') || f.includes('?') && CONFIRMA.test(n) || !quanto && /\btotal\b/.test(n) || v.mostravel && (f.includes('?') ? /\b(?:pagar|pagamento|pix|cartao|dinheiro|troco)\b/.test(n) || /\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra)\b/.test(n)
+          : /\b(?:falta\w*|preciso|me (?:diz|diga|fala|fale|informa|informe|conta))\b.*\b(?:pagar|pagamento|paga|confirm\w*)\b|\b(?:fechar|finalizar) (?:o |a |seu |sua )?(?:pedido|comanda)\b/.test(n)); };
+        texto = texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n').split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !fora(f)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim().replace(/^[^\p{L}\p{N}[]+\n+/u, '');
         if (v.mostravel) {
+          // A IA ainda tem uma dúvida (borda, ponto de referência): só essa pergunta, e o resto fica para a próxima.
+          if (!c.fim && texto.split(/\n+|(?<=[.!?])\s+/).some(f => f.includes('?') && !SO_JEITO.test(norm(f)))) { c.mostrada = ''; dizer(texto); return r; }
           const paga = p.tipo === 'retirada' ? '' : !p.pagamento ? 'Vai pagar no Pix, cartão ou dinheiro? Se for dinheiro, precisa de troco?' : v.completo ? '' : 'Precisa de troco? Para quanto?';
-          const falta = [!c.fim && 'Vai querer mais alguma coisa?', paga].filter(Boolean).join(' ');
-          if (c.fim || !c.perguntado || mudou || !texto.includes('?')) texto = [texto, falta].filter(Boolean).join('\n\n');
+          const falta = [!c.fim && (c.perguntado ? 'Mais alguma coisa?' : 'Vai querer mais alguma coisa?'), (c.fim || !c.perguntado) && paga].filter(Boolean).join(' ');
+          texto = [texto, falta].filter(Boolean).join('\n\n');
           if (!c.fim) c.perguntado = true;
         }
         c.mostrada = '';

@@ -302,7 +302,7 @@ await t('resumo só quando o cliente não quer mais nada',async()=>{
   const egg={nome:'X-Egg',qtd:1},coca={nome:'Coca-Cola 1L',qtd:1},c=nova();
   let x=await v2(c,'um x-egg',{resposta:'Boa pedida! O total fica em [[TOTAL]].\n\nQual o endereço?',pedido:X(vz)});assert(!/total/i.test(x)&&x.includes('Qual o endereço?'),x);
   x=await v2(c,'rua 9 120',{resposta:'Anotei!\n\n[[COMANDA]]\n\nTudo certo?',pedido:X({pagamento:null})});assert(!/Total|Tudo certo/.test(x)&&x.includes('mais alguma coisa?')&&x.includes('Pix, cartão ou dinheiro?'),x);
-  x=await v2(c,'e uma coca de 1 litro',{resposta:'Coloquei a coca.',pedido:X({pagamento:null,itens:[egg,coca]})});assert(!/Total/.test(x)&&x.includes('mais alguma coisa?'),x);
+  x=await v2(c,'e uma coca de 1 litro',{resposta:'Coloquei a coca.',pedido:X({pagamento:null,itens:[egg,coca]})});assert(!/Total|Pix/.test(x)&&x.endsWith('Mais alguma coisa?'),x);
   x=await v2(c,'pix');assert.equal(x.n,0);assert(x.includes('Total: R$ 22,00')&&x.endsWith('Tudo certo?'),x);assert.equal(c.estado,'bot');
   await v2(c,'sim');assert.equal(c.estado,'conferir');
   const d=nova();x=await v2(d,'um x-egg, rua 9 120, pix',{pedido:X()});assert(!/Total/.test(x)&&x.endsWith('mais alguma coisa?'),x);x=await v2(d,'só isso');assert.equal(x.n,0);assert(x.includes('Total: R$ 12,00'),x);
@@ -310,6 +310,13 @@ await t('resumo só quando o cliente não quer mais nada',async()=>{
   const g=nova();await v2(g,'um x-egg, rua 9 120, pix',{pedido:X()});x=await v2(g,'sim',{resposta:'O que mais?'});assert(!/Total/.test(x),x);x=await v2(g,'quanto deu?',{resposta:'Por enquanto, [[TOTAL]].'});assert(x.includes('R$ 12,00')&&!x.includes('Seu pedido'),x);
   const h=nova();await v2(h,'um x-egg, rua 9 120',{pedido:X({pagamento:null})});x=await v2(h,'não',{resposta:'Certo!'});assert(!/Total/.test(x)&&x.includes('Pix, cartão ou dinheiro?')&&!x.includes('mais alguma'),x);x=await v2(h,'pix',{resposta:'Certo!',pedido:X()});assert(x.includes('Total: R$ 12,00'),x);
   assert(Bot.regras(F).includes('resumo final')&&!Bot.regras({}).includes('resumo final'))});
+await t('uma pergunta por vez, sem repetir nem prometer',async()=>{
+  const F={resumoNoFim:true},v2=async(c,f,r)=>{c.msgs.push({de:'cliente',texto:f});const n=c.msgs.length;await responder(c,{cartao:'1,00',...PIX,...F},fila(R({pedido:c.pedido,...r})));return c.msgs.slice(n).map(m=>m.texto).join('|')};
+  let c=nova(),x=await v2(c,'um pastel, rua 9 120, pix',{resposta:'Você quer o pastel médio ou o Residencial?\n\nVai querer mais alguma coisa?',pedido:X({itens:[{nome:'Pastel frango',qtd:1}]})});assert(x.endsWith('Residencial?')&&!x.includes('mais alguma'),x);
+  c=nova();x=await v2(c,'coca lata e uma pizza, rua 9 120',{resposta:'Só falta me falar o sabor e o tamanho da pizza.\nVai querer mais alguma coisa?',pedido:X({pagamento:null})});assert(!x.includes('mais alguma'),x);
+  c=nova();x=await v2(c,'x-egg, rua 9 120',{resposta:'Já deixei seu lanche separado aqui! Anotei.\n\nSó falta me dizer a forma de pagamento. O endereço é rua 9 120?',pedido:X({pagamento:null})});assert(!/separado|falta|endereço/.test(x)&&x.split('?').length===4,x);
+  c=nova();x=await v2(c,'x-egg, rua 9 120, troco pra 50',{resposta:'Anotei! É no Pix?',pedido:X({pagamento:null,trocoPara:50})});assert.equal(c.pedido.pagamento,'dinheiro');assert(!x.includes('Pix'),x);
+  c=nova();x=await v2(c,'um x-egg, tem? rua 9 120 pix',{resposta:'Tem sim![[CARDAPIO:sanduiches]]',pedido:X()});assert(!x.includes('foto'),x)});
 await t('"tá perto?" procura a situação, e o comprovante tem resposta certa',async()=>{
   for(const f of ['Tá perto?','Já está perto','fiz o pedido às 20:00'])assert(Bot.querSituacao({...conv(f),estado:'cozinha',confirmado:Date.now(),pedido:X()}),f);
   const c=nova();await vai(c,'x-egg, rua 9 120, pix',{pedido:X()});await vai(c,'sim');assert(!Bot.falouDoPix(c));const x=await vai(c,{texto:'[Imagem]',midia:{id:'1'}});assert.equal(x.n,0);assert(x.includes('confere o comprovante')&&!x.includes('cozinha'));assert(Bot.falouDoPix(c))});

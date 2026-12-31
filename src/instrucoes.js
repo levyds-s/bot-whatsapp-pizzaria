@@ -14,6 +14,8 @@ const REFORCO = `CONFIRA ANTES DE RESPONDER
 - Pão recheado sem catupiry: só o misto não leva catupiry. Não ofereça outro sabor.
 - Tamanho ou sabor que o cliente não disse: pergunte, nunca escolha por ele. "Pastel especial de frango" é o Residencial frango. Outro nome que não existe: pergunte qual, citando os 2 ou 3 itens desse sabor, e só ponha em "itens" depois.
 - Refrigerante: cada marca só existe nos tamanhos do CARDÁPIO. Não junte marca e tamanho que não estão lá.
+- Se perguntarem se aceita cartão: sim, e avise da taxa da máquina por pedido, com o valor das regras.
+- Dúvida sobre um item: faça só essa pergunta e espere a resposta.
 - Nunca diga que o pedido "deve chegar em breve" nem que está perto: você não sabe.
 - Você só pode dizer que vai chamar alguém se preencher "atendente".`;
 
