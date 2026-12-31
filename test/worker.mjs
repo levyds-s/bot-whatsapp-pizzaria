@@ -279,7 +279,7 @@ const testes = {
   'cobrança Pix: sai sozinha, depois da loja, e um "sim" repetido não adianta nem duplica': [{ CHAVE_PIX: 'loja@exemplo.com', AVISAR_MS: '60000' }, async t => {
     const codigos = () => t.saiu.filter(m => m.interactive);
     await fechar(t); const p = await t.pega('/bot/pedido');
-    t.respostas.push(R({ clienteConfirmou: true })); const n = t.claude.length; await t.meta('sim'); await ate(() => t.claude.length > n, 'pensou'); await espera(500);
+    const n = t.claude.length; await t.meta('sim'); await espera(1200); assert.equal(t.claude.length, n); // nem resposta, nem IA
     assert(!t.disse('pedido anotado')); assert.equal(codigos().length, 0);
     await t.pc([{ id: p.id, status: 200, corpo: {} }]); await ate(() => codigos().length, 'código');
     const cartao = codigos()[0].interactive, x = cartao.action.parameters;
