@@ -39,6 +39,10 @@ O app confere a cada 5 minutos, e ao voltar para a tela, se há versão nova no 
 
 No rodapé da conversa, a seta com um traço recolhe o motivo da chamada e os avisos do pedido, para sobrar espaço para as mensagens. A escolha vale para o aparelho. Pedido a conferir e aviso que falhou aparecem sempre.
 
+O sino no alto da lista ativa as notificações naquele aparelho (Web Push, `src/push.js`, sem serviço de fora). Toca quando um pedido chega para conferir e quando um cliente espera uma pessoa, e lembra depois de 5, 15, 30 e 60 minutos se ninguém responder. "Ok" e "obrigado" depois da resposta não tocam. O aviso não leva nome, telefone nem mensagem visíveis, porque aparece na tela bloqueada. No iPhone e no iPad só funciona pela Tela de Início (sistema 16.4 ou mais novo); no Android e no Windows, pelo navegador; o APK ainda não recebe. As chaves são criadas sozinhas e ficam no objeto `Fila`. Trocar `CONVERSAS_SENHA` desliga os avisos dos aparelhos antigos.
+
+"Acabou hoje" marca, pelo cardápio, o que o bot não pode vender. Vale na hora e vira a tarefa `POST /bot/falta` (comanda 1.0.26), que guarda no mesmo campo "Acabou hoje" das informações da casa. Com uma comanda mais antiga, vale só para o bot, até alguém mudar o campo por lá ou o dia virar (4h).
+
 ### No Android
 
 `android/` é um APK que abre `/conversas/` em tela cheia; o app muda junto com o serviço, sem APK novo. Para gerar: `CONVERSAS_CHAVE=<arquivo> CONVERSAS_CHAVE_SENHA=<senha> gradle assembleRelease` dentro de `android/`. A chave de assinatura não fica no repositório: sem a mesma chave, o celular não aceita a versão nova por cima da antiga. `assembleDebug` abre o `wrangler dev` do computador, na porta 8799.

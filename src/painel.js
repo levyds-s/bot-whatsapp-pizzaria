@@ -2,6 +2,8 @@
 // nenhum dado; as conversas só saem daqui para quem entrou.
 import { mesmoTexto, assinar } from './seguranca.js';
 import { baixar } from './whatsapp.js';
+import { lerAparelho } from './push.js';
+import './bot/cardapio.js';
 
 const COMANDOS = ['responder', 'assumir', 'devolver', 'confirmar', 'recusar', 'andar']; // encerrar e mudar itens ou cadastro, só no app da comanda
 const BISCOITO = 'conversas', DURA = 30 * 86400, MINIMO = 12;
@@ -79,6 +81,32 @@ async function arquivo(req, env, url) {
   } catch (e) { console.error('Mídia não baixada:', e.message); return json({ erro: 'O WhatsApp não entregou o arquivo.' }, 502); }
 }
 
+/** Ativar, desligar ou testar as notificações neste aparelho. */
+async function avisos(rota, req, env, url) {
+  const loja = env.FILA.getByName('loja'), d = await req.json().catch(() => null), aparelho = lerAparelho(d);
+  if (!aparelho) return json({ erro: 'Este navegador não entregou um endereço de aviso conhecido.' }, 400);
+  if (rota === 'POST desligar-avisos') await loja.desligarAvisos(aparelho.endpoint);
+  if (rota === 'POST ligar-avisos') await loja.ligarAvisos(aparelho, url.origin);
+  if (rota === 'POST testar-avisos') {
+    const r = await loja.testarAviso(aparelho.endpoint);
+    if (r !== 'ok') return json({ erro: r === 'saiu' ? 'Este aparelho não está mais recebendo. Desligue os avisos e ative de novo.' : 'O serviço de avisos do aparelho não aceitou agora. Tente de novo.' }, r === 'saiu' ? 410 : 502);
+  }
+  return json({ ok: true });
+}
+
+/** O que acabou hoje: o mesmo campo "Acabou hoje" da comanda. */
+async function acabou(req, env) {
+  const loja = env.FILA.getByName('loja');
+  if (req.method === 'GET') {
+    const [casa, app] = await Promise.all([loja.casa(), loja.cardapio()]);
+    return json({ falta: casa?.falta ?? '', itens: (app ?? globalThis.CARDAPIO).itens.map(i => ({ nome: i.nome, categoria: i.categoria })) });
+  }
+  const falta = (await req.json().catch(() => null))?.falta;
+  if (typeof falta !== 'string') return json({ erro: 'Lista inválida.' }, 400);
+  if (falta.trim().length > 500) return json({ erro: 'A lista ficou grande demais. Tire alguns itens.' }, 400);
+  return await loja.mudarFalta(falta.trim()) ? json({ ok: true }) : json({ erro: 'A comanda ainda não ligou ao bot. Abra o servidor da comanda e tente de novo.' }, 409);
+}
+
 export async function painel(req, env, url) {
   const rota = `${req.method} ${url.pathname.replace('/conversas/api/', '')}`;
   const senha = env.CONVERSAS_SENHA ?? '';
@@ -96,6 +124,9 @@ export async function painel(req, env, url) {
     return req.headers.get('origin') === url.origin ? env.FILA.getByName('loja').fetch(req) : json({ erro: 'Pedido de outra página.' }, 403);
   }
   if (rota === 'GET arquivo') return arquivo(req, env, url);
+  if (rota === 'GET chave-avisos') return json({ chave: await env.FILA.getByName('loja').chaveDosAvisos() });
+  if (['POST ligar-avisos', 'POST desligar-avisos', 'POST testar-avisos'].includes(rota)) return avisos(rota, req, env, url);
+  if (rota === 'GET acabou' || rota === 'POST acabou') return acabou(req, env);
   if (rota === 'POST comando') return comando(req, env);
   if (rota === 'POST apagar') return apagar(req, env);
   if (rota === 'GET historico') return json(await historico.listar({ antes: Number(p.get('antes')) || 0, q: (p.get('q') ?? '').slice(0, 100) }));

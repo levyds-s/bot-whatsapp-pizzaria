@@ -2,6 +2,8 @@
 // quando recebe um aviso pela ligação que ele deixa aberta (WebSocket). O aviso não leva dados.
 import { DurableObject } from 'cloudflare:workers';
 import { lerCardapio } from './cardapio-app.js';
+import { assinar } from './seguranca.js';
+import { criarChaves, empurrar, esperar, avisoDe, b64 } from './push.js';
 
 const REENTREGA = 30_000, VALIDADE_CONSULTA = 120_000;
 const VALIDADE_DECISAO = 45_000; // confirmar um pedido horas depois, quando o computador liga, imprimiria fora de hora
@@ -11,6 +13,10 @@ const LEMBRAR_APAGADA = 48 * 3600_000;
 const TENTATIVAS = 10, ESPERA_SENHA = 15 * 60_000; // senha do app Conversas
 const LEMBRAR_CONVERSA = 24 * 3600_000; // de quem é cada pedido, para avisar que ficou pronto ou saiu
 const CARDAPIO_A_CADA = 10 * 60_000, CARDAPIO_DE_NOVO = 60_000; // depois de receber; se não veio
+
+const MAX_APARELHOS = 20;
+// O dia da pizzaria vira às 4h, como na comanda (UTC-3).
+const diaDaCasa = () => new Date(Date.now() - 7 * 3600_000).toISOString().slice(0, 10);
 
 const APP = 'conversas'; // etiqueta das ligações do app Conversas
 
@@ -56,7 +62,85 @@ export class Fila extends DurableObject {
   async cardapio() { return (await this.ctx.storage.get('cardapio')) ?? null; }
 
   /** Configurações da casa preenchidas no app, ou null se nunca chegaram. */
-  async casa() { return (await this.ctx.storage.get('casa')) ?? null; }
+  async casa() {
+    const casa = (await this.ctx.storage.get('casa')) ?? null, f = await this.ctx.storage.get('falta');
+    return casa && f?.dia === diaDaCasa() && (f.indo || f.antes === casa.falta) ? { ...casa, falta: f.texto } : casa;
+  }
+
+  // ---- "Acabou hoje", preenchido no app Conversas ----
+  /** Vale na hora para o bot e vai para a comanda, onde fica guardado. Sai daqui quando ela guarda ou o dia vira. false se ela nunca ligou. */
+  async mudarFalta(texto) {
+    if (!(await this.ctx.storage.get('casa'))) return false;
+    const dia = diaDaCasa();
+    await this.ctx.storage.put('falta', { texto, dia, indo: true });
+    await this.enfileirar({ id: 'falta', tipo: 'falta', metodo: 'POST', caminho: '/bot/falta', corpo: { falta: texto, dia } });
+    this.#avisar(true);
+    return true;
+  }
+
+  // ---- Notificações no celular ----
+  async chaveDosAvisos() {
+    let c = await this.ctx.storage.get('chaves');
+    if (!c) await this.ctx.storage.put('chaves', c = await criarChaves());
+    return c.publica;
+  }
+  /** Trocar a senha também desliga os avisos dos aparelhos antigos. */
+  #selo() { return assinar('avisos', this.env.CONVERSAS_SENHA ?? ''); }
+  async #idDoAparelho(endpoint) { return 'd:' + b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint))); }
+
+  async ligarAvisos(aparelho, dono) {
+    const st = this.ctx.storage, k = await this.#idDoAparelho(aparelho.endpoint), selo = await this.#selo(), todos = await st.list({ prefix: 'd:' });
+    for (const [x, a] of todos) if (a.selo !== selo) { await st.delete(x); todos.delete(x); }
+    if (!todos.has(k) && todos.size >= MAX_APARELHOS) await st.delete([...todos].sort((a, b) => a[1].em - b[1].em)[0][0]); // o que não abre o app há mais tempo
+    await st.put({ [k]: { ...aparelho, selo, em: Date.now() }, dono });
+  }
+  async desligarAvisos(endpoint) { await this.ctx.storage.delete(await this.#idDoAparelho(endpoint)); }
+
+  async #empurrar(aviso, aparelhos) {
+    await this.chaveDosAvisos();
+    const st = this.ctx.storage, chaves = await st.get('chaves'), dono = await st.get('dono');
+    return Promise.all([...aparelhos].map(async ([k, a]) => {
+      const r = await empurrar(chaves, a, aviso, dono);
+      if (r === 'saiu') await st.delete(k);
+      return r;
+    }));
+  }
+  async testarAviso(endpoint) {
+    const k = await this.#idDoAparelho(endpoint), a = await this.ctx.storage.get(k);
+    return a ? (await this.#empurrar({ titulo: 'Os avisos estão funcionando', texto: 'É assim que o Conversas chama você.', tag: 'teste', conversa: '' }, [[k, a]]))[0] : 'saiu';
+  }
+
+  /** Anota quem está esperando uma pessoa. Quem manda o aviso é o alarme, para não atrasar a conversa. */
+  async #vigiar(v, antes) {
+    const k = 'w:' + v.nome, w = (await this.ctx.storage.get(k)) ?? null, nova = esperar(v, antes, w);
+    if (nova === w) return;
+    if (!nova) return void await this.ctx.storage.delete(k);
+    await this.ctx.storage.put(k, nova);
+    await this.#acordarEm(nova.prox);
+  }
+  async #acordarEm(quando) {
+    const marcado = await this.ctx.storage.getAlarm();
+    if (quando && (!marcado || quando < marcado)) await this.ctx.storage.setAlarm(quando);
+  }
+
+  async alarm() {
+    const st = this.ctx.storage, agora = Date.now(), selo = await this.#selo(), saem = [];
+    let proximo = 0;
+    for (const [k, w] of await st.list({ prefix: 'w:' })) {
+      let depois = w;
+      if (w.prox && w.prox <= agora) {
+        let aviso;
+        [aviso, depois] = avisoDe(k.slice(2), w, agora);
+        await st.put(k, depois); // antes de mandar: se cair no meio, o próximo lembrete cobre
+        saem.push(aviso);
+      }
+      if (depois.prox) proximo = proximo ? Math.min(proximo, depois.prox) : depois.prox;
+    }
+    if (proximo) await this.#acordarEm(proximo);
+    if (!saem.length) return;
+    const aparelhos = [...await st.list({ prefix: 'd:' })].filter(([, a]) => a.selo === selo);
+    await Promise.all(saem.map(a => this.#empurrar(a, aparelhos)));
+  }
 
   async #seq() { return (this.seq ??= (await this.ctx.storage.get('seq')) ?? 0); }
 
@@ -68,6 +152,7 @@ export class Fila extends DurableObject {
     const seq = ++this.seq;
     await st.put({ ['c:' + v.nome]: { ...v, seq }, seq });
     this.#avisar(true);
+    await this.#vigiar(v, antes).catch(e => console.error('Aviso no celular não marcado:', e.message));
   }
 
   async #conversasDesde(desde) {
@@ -93,7 +178,7 @@ export class Fila extends DurableObject {
   async ligada() { return Date.now() - this.visto < LIGADA; }
 
   /** Para o app Conversas (src/painel.js). */
-  async conversas(desde) { return { ...(await this.#conversasDesde(desde)), loja: await this.ligada() }; }
+  async conversas(desde) { return { ...(await this.#conversasDesde(desde)), loja: await this.ligada(), acabou: (await this.casa())?.falta ?? '' }; }
 
   /** Conta a tentativa antes de conferir a senha. false = passou do limite; espera 15 minutos. */
   async tentarSenha(quem) {
@@ -123,7 +208,7 @@ export class Fila extends DurableObject {
 
   /** Troca com o app novo: tarefas, conversas, comandos do atendente e configurações da casa. */
   async trocarTudo({ respostas, desde, comandos, casa }) {
-    if (casa && JSON.stringify(casa) !== JSON.stringify(await this.casa())) await this.ctx.storage.put('casa', casa);
+    if (casa && JSON.stringify(casa) !== JSON.stringify(await this.ctx.storage.get('casa'))) await this.ctx.storage.put('casa', casa);
     const feitos = await this.#comandos(comandos);
     return { tarefas: await this.trocar(respostas), feitos, conversas: await this.#conversasDesde(desde) };
   }
@@ -154,6 +239,17 @@ export class Fila extends DurableObject {
       const situacao = r.id.startsWith('situacao:'), chave = situacao ? 'p:' + r.id.slice(9) : 't:' + r.id;
       const t = await st.get(chave);
       if (!t) continue;
+      if (r.id === 'falta') {
+        if (!this.entregues.has('falta')) continue; // há uma mudança mais nova na fila
+        if (Number(r.status) === 200) await st.delete('falta');
+        else {
+          // Comanda antiga não conhece: vale o que foi escrito aqui, até alguém mudar por lá ou o dia virar.
+          console.error('A comanda não guardou o "acabou hoje":', r.status);
+          await st.put('falta', { ...(await st.get('falta')), indo: false, antes: (await st.get('casa'))?.falta });
+        }
+        await st.delete(chave); this.entregues.delete('falta');
+        continue;
+      }
       try {
         await this.env.CONVERSA.getByName(t.conversa).daComanda({ tipo: situacao ? 'situacao' : t.tipo, id: situacao ? r.id.slice(9) : r.id, status: Number(r.status), corpo: r.corpo ?? {} });
         if (!situacao) { await st.delete(chave); this.entregues.delete(r.id); }
@@ -167,6 +263,7 @@ export class Fila extends DurableObject {
     for (const [k, t] of await st.list({ prefix: 't:' })) {
       if (['cliente', 'consulta'].includes(t.tipo) && agora - t.em > VALIDADE_CONSULTA) { await st.delete(k); continue; }
       if (['decisao', 'andamento'].includes(t.tipo) && agora - t.em > VALIDADE_DECISAO) { await st.delete(k); continue; } // a situação do pedido diz o que valeu
+      if (t.tipo === 'falta' && t.corpo.dia !== diaDaCasa()) { await st.delete(k); continue; }
       if (agora - (this.entregues.get(t.id) ?? 0) < REENTREGA || saem.length >= 20) continue;
       this.entregues.set(t.id, agora);
       saem.push({ id: t.id, metodo: t.metodo, caminho: t.caminho, corpo: t.corpo });

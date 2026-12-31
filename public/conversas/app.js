@@ -10,6 +10,7 @@ let proxima = 0, carregou = 0, busca = { q: '', lista: [], proxima: 0 };
 let loja = true; // o computador da loja está ligado?
 let desde = 0, relogio = 0, buscando = false, deNovo = false, chegou = 0, dentro = false, aberta = '', mostrada = '';
 
+let acabou = null; // o que acabou hoje, como está na comanda. null: ainda não se sabe
 let lidas = {};
 try { lidas = JSON.parse(localStorage.getItem('lidas')) || {}; } catch {}
 
@@ -81,7 +82,7 @@ async function buscar() {
       if (r.tudo) conversas.clear();
       for (const c of r.lista) c.apagada ? conversas.delete(c.nome) : conversas.set(c.nome, c);
       mais = r.lista.length > 0 && r.ate !== desde; // muita coisa vem em partes
-      desde = r.ate; loja = r.loja !== false;
+      desde = r.ate; loja = r.loja !== false; acabou = r.acabou ?? null;
     }
     for (const v of velhas) if (v.hid && v.msgs.length && conversas.get(v.nome)?.hid !== v.hid) arquivar(v);
     chegou = Date.now();
@@ -89,6 +90,8 @@ async function buscar() {
     $('#entrar').hidden = true; $('#app').hidden = false;
     avisar('');
     desenhar();
+    if (irDepois) irConversa(irDepois);
+    if (!conferiuAvisos) conferirAvisos();
     if (chegou - carregou > 10 * 60_000) carregarAntigas();
   } catch (e) {
     if (e.status === 401 || e.status === 503) return pedirSenha(e.status === 503 ? e.message : '');
@@ -144,14 +147,15 @@ function pedirSenha(erro) {
   for (const m of [conversas, antigas, anteriores]) m.clear();
   desde = chegou = carregou = proxima = 0; busca = { q: '', lista: [], proxima: 0 }; dentro = false; mostrada = marca = '';
   tocando?.pause();
-  if ($('#confirmar').open) $('#confirmar').close();
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
+  acabou = null; conferiuAvisos = false;
   $('#lista').replaceChildren(); $('#msgs').replaceChildren(); $('#pedido').replaceChildren(); $('#titulo').textContent = $('#fone').textContent = $('#motivo').textContent = '';
   $('#app').hidden = true; $('#entrar').hidden = false;
   $('#erro').textContent = erro;
 }
 
 // ---- Tela ----
-function desenhar() { desenharLista(); desenharConversa(); }
+function desenhar() { desenharLista(); desenharConversa(); desenharAcabou(); }
 
 function desenharLista() {
   const q = simples($('#busca').value.trim()), numeros = q.replace(/\D/g, '');
@@ -478,6 +482,7 @@ $('#entrar').addEventListener('submit', async e => {
   b.disabled = false;
 });
 $('#sair').addEventListener('click', async () => {
+  if (inscricao) try { await desligarAvisos(); } catch { return avisar('Sem conexão. Não deu para sair agora.'); }
   try { await api('sair', {}); } catch { return avisar('Sem conexão. Não deu para sair agora.'); }
   try { localStorage.removeItem('lidas'); } catch {} lidas = {};
   rascunhos.clear(); campo.value = $('#busca').value = ''; ajustar();
@@ -537,13 +542,127 @@ async function apagarTudo() {
   }
   b.disabled = false;
 }
+// ---- Acabou hoje ----
+const partes = t => (t ?? '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+function desenharAcabou() {
+  const b = $('#acabou'), l = partes(acabou);
+  b.hidden = acabou === null; b.classList.toggle('tem', l.length > 0);
+  b.textContent = l.length ? `Acabou hoje: ${l.join(', ')}` : 'Acabou alguma coisa hoje?';
+}
+const folha = $('#falta');
+/** Bacon e Frango são pizza e adicional: o bot distingue pela palavra "adicional". */
+const nomeNaFalta = i => i.categoria === 'Adicionais' ? `${i.nome} adicional` : i.nome;
+$('#acabou').addEventListener('click', async () => {
+  const b = $('#acabou'); b.disabled = true;
+  try {
+    const r = await (await api('acabou')).json(), marcados = new Map(partes(r.falta).map(t => [simples(t), t])), grupos = new Map();
+    const opcoes = r.itens.map(i => ({ valor: nomeNaFalta(i), nome: i.nome, grupo: i.categoria }));
+    const pao = opcoes.findIndex(o => simples(o.nome).startsWith('pao recheado'));
+    if (pao >= 0) opcoes.splice(pao, 0, { valor: 'Pão recheado', nome: 'Pão recheado (todos)', grupo: opcoes[pao].grupo });
+    for (const o of opcoes) {
+      const c = el('input'); c.type = 'checkbox'; c.value = o.valor; c.checked = marcados.delete(simples(o.valor));
+      if (!grupos.has(o.grupo)) grupos.set(o.grupo, el('section', '', el('h3', '', o.grupo)));
+      grupos.get(o.grupo).append(el('label', '', c, o.nome));
+    }
+    $('#falta-itens').replaceChildren(...grupos.values()); $('#falta-busca').value = '';
+    $('#falta-outra').value = [...marcados.values()].join(', '); // o que foi escrito à mão, aqui ou na comanda
+    $('#falta-erro').hidden = true; folha.showModal(); $('#falta-itens').scrollTop = 0;
+  } catch (e) { if (e.status === 401) pedirSenha('Entre de novo para continuar.'); else avisar(e.status ? e.message : 'Sem conexão. Não deu para abrir a lista.'); }
+  b.disabled = false;
+});
+$('#falta-busca').addEventListener('input', () => {
+  const q = simples($('#falta-busca').value.trim());
+  for (const s of folha.querySelectorAll('section')) {
+    for (const l of s.querySelectorAll('label')) l.hidden = !simples(`${l.textContent} ${s.firstChild.textContent}`).includes(q);
+    s.hidden = !s.querySelector('label:not([hidden])');
+  }
+});
+$('#falta-cancelar').addEventListener('click', () => folha.close());
+$('#falta-salvar').addEventListener('click', async () => {
+  const b = $('#falta-salvar'), falta = [...[...folha.querySelectorAll('#falta-itens :checked')].map(c => c.value), ...partes($('#falta-outra').value)].join(', ');
+  b.disabled = true; $('#falta-erro').hidden = true;
+  try { await api('acabou', { falta }); acabou = falta; desenharAcabou(); folha.close(); }
+  catch (e) { if (e.status === 401) pedirSenha('Entre de novo para continuar.'); else { $('#falta-erro').hidden = false; $('#falta-erro').textContent = e.status ? e.message : 'Sem conexão. Tente de novo.'; } }
+  b.disabled = false;
+});
+
+// ---- Avisos no celular ----
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const temAvisos = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const chaveDe = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+let conferiuAvisos = false, inscricao = null, registro = null, chaveAvisos = '';
+function desenharAvisos() {
+  $('#sino').hidden = false; $('#sino').classList.toggle('ligado', !!inscricao);
+  let viu = false; try { viu = !!localStorage.getItem('avisos'); } catch {}
+  $('#chamar').hidden = !!inscricao || viu;
+  const negado = temAvisos && Notification.permission === 'denied';
+  $('#avisos-texto').textContent = inscricao ? 'Ligados. Este aparelho toca quando há pedido para confirmar ou cliente esperando uma pessoa, e lembra de novo depois de 5, 15, 30 e 60 minutos. O nome e a mensagem do cliente não aparecem no aviso.'
+    : window.Aparelho ? 'Este aplicativo ainda não recebe avisos. Abra o Conversas no Chrome deste celular, entre com a senha e ative por lá.'
+    : !temAvisos ? (ios ? 'No iPhone e no iPad, os avisos só chegam pelo app da Tela de Início. No Safari, toque em Compartilhar e em "Adicionar à Tela de Início", abra por lá e ative. Precisa do sistema 16.4 ou mais novo.' : 'Este navegador não recebe avisos. Use o Chrome, o Edge ou o Firefox.')
+    : negado ? 'Os avisos do Conversas estão bloqueados. Abra os Ajustes do aparelho, procure Notificações, libere o Conversas (ou o navegador) e volte aqui.'
+    : 'Este aparelho vai tocar quando houver pedido para confirmar ou cliente esperando uma pessoa. O nome e a mensagem do cliente não aparecem no aviso.';
+  $('#avisos-trocar').hidden = !inscricao && (!temAvisos || negado || !!window.Aparelho);
+  $('#avisos-trocar').textContent = inscricao ? 'Desligar' : 'Ativar'; $('#avisos-trocar').classList.toggle('bom', !inscricao);
+  $('#avisos-testar').hidden = !inscricao;
+}
+/** Ao entrar: prepara tudo antes do toque, porque o iPhone só deixa pedir a permissão na hora do toque. */
+async function conferirAvisos() {
+  conferiuAvisos = true;
+  if (temAvisos && !window.Aparelho) try {
+    registro ??= await navigator.serviceWorker.register('sw.js');
+    chaveAvisos = (await (await api('chave-avisos')).json()).chave;
+    const s = await registro.pushManager.getSubscription();
+    const mesma = s?.options?.applicationServerKey && String(new Uint8Array(s.options.applicationServerKey)) === String(chaveDe(chaveAvisos));
+    if (s && mesma && Notification.permission === 'granted') { await api('ligar-avisos', s.toJSON()); inscricao = s; }
+    else { inscricao = null; if (s) await s.unsubscribe(); }
+  } catch (e) { conferiuAvisos = e.status === 401; } // sem conexão: tenta na próxima busca
+  desenharAvisos();
+}
+async function ativarAvisos() {
+  if (await Notification.requestPermission() !== 'granted') return desenharAvisos();
+  if (!registro || !chaveAvisos) await conferirAvisos();
+  await navigator.serviceWorker.ready;
+  const s = await registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveDe(chaveAvisos) });
+  await api('ligar-avisos', s.toJSON());
+  inscricao = s;
+  await api('testar-avisos', s.toJSON());
+}
+async function desligarAvisos() {
+  await api('desligar-avisos', inscricao.toJSON());
+  await inscricao.unsubscribe().catch(() => {});
+  inscricao = null; desenharAvisos();
+}
+async function tentarAvisos(b, f) {
+  b.disabled = true; $('#avisos-erro').hidden = true;
+  try { await f(); } catch (e) {
+    if (e.status === 401) pedirSenha('Entre de novo para continuar.');
+    else { $('#avisos-erro').hidden = false; $('#avisos-erro').textContent = e.status ? e.message : 'Não deu certo agora. Confira a internet e tente de novo.'; }
+  }
+  b.disabled = false; desenharAvisos();
+}
+function abrirAvisos() { try { localStorage.setItem('avisos', 'visto'); } catch {} $('#avisos-erro').hidden = true; desenharAvisos(); $('#avisos').showModal(); }
+for (const x of ['#sino', '#chamar']) $(x).addEventListener('click', abrirAvisos);
+$('#avisos-fechar').addEventListener('click', () => $('#avisos').close());
+$('#avisos-trocar').addEventListener('click', () => tentarAvisos($('#avisos-trocar'), inscricao ? desligarAvisos : ativarAvisos));
+$('#avisos-testar').addEventListener('click', () => tentarAvisos($('#avisos-testar'), () => api('testar-avisos', inscricao.toJSON())));
+
+// O toque no aviso abre a conversa certa, agora ou assim que ela carregar.
+let irDepois = decodeURIComponent(location.hash.slice(1));
+function irConversa(n) {
+  if (!atual(n)) { irDepois = dentro ? '' : n; return; }
+  irDepois = '';
+  if (n === aberta) return;
+  history[aberta ? 'replaceState' : 'pushState']({ aberta: n }, '', '/conversas/'); aberta = n; abrir();
+}
+if (temAvisos) navigator.serviceWorker.addEventListener('message', async e => { if (typeof e.data?.abrir !== 'string') return; irDepois = e.data.abrir; if (dentro && atual(irDepois)) irConversa(irDepois); else buscar(); });
+
 // Versão nova no servidor: carrega sozinha, sem atrapalhar quem está escrevendo, ouvindo ou decidindo.
 let versao = '';
 async function atualizar(voltou) {
   try {
     const nova = (await Promise.all(['app.js', 'app.css', './'].map(async f => { const r = await fetch(f, { method: 'HEAD', cache: 'no-cache' }); return r.ok && r.headers.get('etag') || Promise.reject(); }))).join();
     versao ||= nova;
-    const livre = !ocupado && !caixa.open && !(tocando && !tocando.paused) && !$('#senha').value && ![...rascunhos.values()].some(r => r.texto.trim());
+    const livre = !ocupado && !document.querySelector('dialog[open]') && !(tocando && !tocando.paused) && !$('#senha').value && ![...rascunhos.values()].some(r => r.texto.trim());
     if (nova !== versao && livre && (voltou || !aberta)) location.reload();
   } catch {} // sem conexão: tenta na próxima
 }
@@ -552,5 +671,5 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) atua
 document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(relogio); desligar(); } else if (dentro || $('#entrar').hidden) buscar(); });
 addEventListener('online', () => { if ($('#entrar').hidden) buscar(); });
 
-history.replaceState(null, '');
+history.replaceState(null, '', '/conversas/');
 buscar();
