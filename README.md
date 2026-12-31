@@ -37,6 +37,8 @@ Com o app na tela, ele deixa aberto um WebSocket em `/conversas/api/avisos`. Cad
 
 O app confere a cada 5 minutos, e ao voltar para a tela, se há versão nova no servidor, e recarrega sozinho quando ninguém está escrevendo nem ouvindo um áudio. "Devolver ao bot" só aparece com uma pessoa atendendo, e avisa quando a IA local está desligada.
 
+No rodapé da conversa, a seta com um traço recolhe o motivo da chamada e os avisos do pedido, para sobrar espaço para as mensagens. A escolha vale para o aparelho. Pedido a conferir e aviso que falhou aparecem sempre.
+
 ### No Android
 
 `android/` é um APK que abre `/conversas/` em tela cheia; o app muda junto com o serviço, sem APK novo. Para gerar: `CONVERSAS_CHAVE=<arquivo> CONVERSAS_CHAVE_SENHA=<senha> gradle assembleRelease` dentro de `android/`. A chave de assinatura não fica no repositório: sem a mesma chave, o celular não aceita a versão nova por cima da antiga. `assembleDebug` abre o `wrangler dev` do computador, na porta 8799.
