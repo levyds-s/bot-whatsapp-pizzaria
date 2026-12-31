@@ -339,5 +339,30 @@ await t('uma pergunta por vez, sem repetir nem prometer',async()=>{
 await t('"tá perto?" procura a situação, e o comprovante tem resposta certa',async()=>{
   for(const f of ['Tá perto?','Já está perto','fiz o pedido às 20:00'])assert(Bot.querSituacao({...conv(f),estado:'cozinha',confirmado:Date.now(),pedido:X()}),f);
   const c=nova();await vai(c,'x-egg, rua 9 120, pix',{pedido:X()});await vai(c,'sim');assert(!Bot.falouDoPix(c));const x=await vai(c,{texto:'[Imagem]',midia:{id:'1'}});assert.equal(x.n,0);assert(x.includes('confere o comprovante')&&!x.includes('cozinha'));assert(Bot.falouDoPix(c))});
+await t('fora do horário não fecha pedido, mesmo que a IA aceite',async()=>{
+  const cfg={dia:'sexta-feira',hora:'16:00'},c=conv('uma calabresa G, rua 9 120, pix');await responder(c,cfg,fila(R()));assert.equal(c.msgs.at(-1).texto,Bot.FECHADO);assert.equal(c.estado,'bot');assert.equal(c.pedido.itens.length,1);
+  c.msgs.push({de:'cliente',texto:'sim'});await responder(c,cfg,fila(R({clienteConfirmou:true})));assert.equal(c.estado,'bot');
+  c.msgs.push({de:'cliente',texto:'e agora?'});await responder(c,{dia:'sexta-feira',hora:'18:05'},fila(R()));assert(c.msgs.at(-1).texto.includes('*Total:'));
+});
+await t('falta o número da casa: pergunta uma vez e junta ao endereço',async()=>{
+  const c=conv('x-egg, rua 9, pix'),q=o=>P({bairro:'Residencial Raquel de Queiroz',itens:[{nome:'X-Egg',qtd:1}],...o});
+  await responder(c,{},fila(R({pedido:q({endereco:'Rua 9'})})));assert.equal(c.msgs.at(-1).texto,'Qual é o número da casa?');
+  c.msgs.push({de:'cliente',texto:'é o 120'});await responder(c,{},fila(R({pedido:{endereco:'120'}})));assert.equal(c.pedido.endereco,'Rua 9, 120');assert(c.msgs.at(-1).texto.includes('Rua 9, 120'));
+  const d=conv('x-egg, rua 9, pix');await responder(d,{},fila(R({pedido:q({endereco:'Rua 9'})})));d.msgs.push({de:'cliente',texto:'não tem número'});await responder(d,{},fila(R({pedido:{}})));assert(d.msgs.at(-1).texto.includes('*Total:'));
+  for(const o of [{endereco:'Rua 9, 120'},{endereco:'Avenida 80'},{endereco:'Rua 9',referencia:'esquina da praça'},{endereco:'Rua das Flores, 12'},{endereco:'Sítio São José'}]){const e=conv('x-egg, pix');await responder(e,{},fila(R({pedido:q(o)})));assert(e.msgs.at(-1).texto.includes('*Total:'),o.endereco)}
+  const f=conv('x-egg, pix');await responder(f,{cadastro:'Rua 9, perto da praça'},fila(R({pedido:q({endereco:'Rua 9'})})));assert(f.msgs.at(-1).texto.includes('*Total:'));
+});
+await t('divisão por extenso, troco inventado, "sim sim", fim do pedido e alergia negada',async()=>{
+  const q=o=>P({bairro:'Residencial Raquel de Queiroz',pagamento:null,...o}),vai=async(fala,o={},cfg={})=>{const c=conv(fala);await responder(c,cfg,fila(R({pedido:q(o)}),R({pedido:q(o)})));return c};
+  assert.deepEqual((await vai('calabresa G, vinte no pix e doze em dinheiro sem troco')).pedido.divide,[{forma:'pix',valor:2000},{forma:'dinheiro',valor:1200}]);
+  assert.deepEqual((await vai('calabresa G, vinte e cinco no pix e o resto no cartão')).pedido.divide[0],{forma:'pix',valor:2500});
+  assert(!(await vai('dois bauru no pix')).pedido.divide);
+  assert.equal((await vai('calabresa G no dinheiro',{pagamento:'dinheiro',trocoPara:50})).pedido.trocoPara,null);
+  assert.equal((await vai('calabresa G, troco pra 50',{pagamento:'dinheiro',trocoPara:50})).pedido.trocoPara,50);
+  assert.equal((await vai('calabresa G, troco pra cem',{pagamento:'dinheiro',trocoPara:100})).pedido.trocoPara,100);
+  for(const s of ['sim sim','simm','👍','👍🏽']){const c=await vai('calabresa G',{pagamento:'pix'});c.msgs.push({de:'cliente',texto:s});await responder(c,{},fila());assert.equal(c.estado,'conferir',s)}
+  for(const s of ['n','pronto','é isso','somente isso','não precisa','nenhuma','fechou','apenas isso','tá bom assim']){const c=await vai('calabresa G no pix',{pagamento:'pix'},{resumoNoFim:true});assert(!c.msgs.at(-1).texto.includes('Total:'));c.msgs.push({de:'cliente',texto:s});await responder(c,{resumoNoFim:true},fila(R({pedido:{}})));assert(c.msgs.at(-1).texto.includes('*Total:'),s)}
+  assert.notEqual((await vai('calabresa G, não tenho alergia a nada')).estado,'atendente');assert.equal((await vai('não tenho alergia, mas meu filho é alérgico a leite')).estado,'atendente');
+});
 }
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');

@@ -8,6 +8,7 @@ import { casa, criarPerguntar, erroFixo } from './claude.js';
 import { criarPerguntarLocal, DESLIGADA } from './ia-local.js';
 
 const NOVA_APOS = 6 * 3600_000;     // sem mensagens por 6 h, começa outra conversa
+const VOLTAR_A_CADA = 60_000;       // a IA caiu: vê de minuto em minuto se ela voltou
 const APAGAR_APOS = 24 * 3600_000;  // a conversa sai daqui depois de 1 dia e fica só no histórico (historico.js)
 const ESPERAR_DECISAO = 40_000;    // confirmar ou recusar pelo app Conversas; menos que VALIDADE_DECISAO (fila.js)
 const ESPERAR_SITUACAO = 12_000;    // a comanda busca a pergunta na hora, ou em até 5 s sem o aviso
@@ -21,8 +22,8 @@ const SEM_PEDIDO = 'Desculpa, não consegui passar seu pedido para a loja, entã
 const LEMBRETE = 'Oi! Seu pedido está guardado, só falta o comprovante do Pix para ele ir para o preparo.\n\nSe já pagou, é só mandar por aqui, viu?';
 const RECUSADO = 'A equipe não conseguiu aceitar seu pedido agora.\n\nUma pessoa vai falar com você por aqui.';
 // O app da comanda exige uma forma de pagamento. Quem paga na retirada vai como dinheiro (sem taxa), com o aviso na observação.
-// O app só tem um campo para a forma: a divisão vai escrita na observação, que sai impressa, e em "pagamentos", em centavos, para quando ele souber ler.
-const dividido = (p, v) => { const { divide, ...q } = p; return { ...q, trocoPara: null, pagamentos: v.partes.map(x => ({ ...x, ...(x.forma === 'dinheiro' && v.troco && { troco: v.troco }) })), obs: [`PAGAMENTO DIVIDIDO: ${Bot.dizPartes(v.partes, v.troco)}`, p.obs].filter(Boolean).join('. ') }; };
+// As duas formas vão em "pagamentos", em centavos, e já aparecem selecionadas na comanda. A 1.0.26 ou mais antiga não lê esse campo: só para ela, a divisão vai também na observação.
+const dividido = (p, v) => { const { divide, ...q } = p; return { ...q, trocoPara: null, pagamentos: v.partes.map(x => ({ ...x, ...(x.forma === 'dinheiro' && v.troco && { troco: v.troco }) })), ...(!CARDAPIO.divide && { obs: [`PAGAMENTO DIVIDIDO: ${Bot.dizPartes(v.partes, v.troco)}`, p.obs].filter(Boolean).join('. ') }) }; };
 const paraComanda = (p, v) => p.divide && v.partes ? dividido(p, v) : p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { ...p, ...(!p.pagamento && { pagamento: 'dinheiro', trocoPara: null }), obs: ['PAGA NA RETIRADA' + (p.pagamento ? '' : ', forma a combinar'), p.obs].filter(Boolean).join('. ') };
 // O app da comanda não reabre pedido confirmado. A mudança vai como um pedido que substitui o anterior, e isso sai impresso em OBS.
 const mudanca = (p, a) => a ? { ...p, obs: [`ALTERA O PEDIDO ${a.numero ? 'Nº ' + a.numero : 'ANTERIOR'}: vale só esta comanda, não fazer os dois`, p.obs].filter(Boolean).join('. ') } : p;
@@ -54,7 +55,7 @@ export class Conversa extends DurableObject {
   #casa() {
     const s = this.s, cfg = casa(this.env, s?.cadastro, this.app, new Date(), this.teste);
     // Quem começou o pedido antes das 22h termina de pedir.
-    if (!cfg.horario && cfg.hora >= '22:00' && cfg.hora < '22:30' && s?.c.pedido.itens.length && s.c.estado === 'bot') cfg.hora = '21:59';
+    if (!cfg.fechadoHoje && !cfg.horario && cfg.hora >= '22:00' && cfg.hora < '22:30' && s?.c.pedido.itens.length && ['bot', 'conferir'].includes(s.c.estado)) cfg.hora = '21:59';
     return cfg;
   }
 
@@ -115,8 +116,9 @@ export class Conversa extends DurableObject {
   #dizer(texto) { this.s.c.msgs.push({ de: 'bot', texto, hora: Date.now() }); this.#mandar({ texto }); }
   #mandar(...m) { for (const x of m) if (x.pix && !x.pix.teste) this.s.cobrado = x.texto; this.s.saida.push(...m); this.s.prazos.enviar = Date.now(); }
   #nota(texto) { if (this.teste) this.#mandar({ texto: `_[teste] ${texto}_` }); }
-  #pessoa(motivo, fala) {
+  #pessoa(motivo, fala, semIa = false) {
     this.s.c.estado = 'atendente'; this.s.c.motivo = motivo;
+    this.s.semIa = semIa; if (semIa && this.env.IA_KEY) this.s.prazos.voltar = Date.now() + (Number(this.env.VOLTAR_MS) || VOLTAR_A_CADA);
     if (fala) this.#dizer(fala);
     this.#nota(`Aqui uma pessoa assumiria a conversa. Motivo: ${motivo} Mande #nova para recomeçar.`);
   }
@@ -132,7 +134,12 @@ export class Conversa extends DurableObject {
   async receber({ nome, numeroId, fone, origem, m }) {
     const agora = Date.now(), base = { nome, numeroId, fone, origem };
     if (this.s?.vistos.includes(m.id)) return; // a Meta às vezes repete
-    const lida = lerMensagem(m);
+    let lida = lerMensagem(m);
+    if (lida?.reacao) {
+      const ult = this.s?.c.msgs.at(-1);
+      if (this.s?.c.estado !== 'bot' || !this.s.c.mostrada || ult?.de !== 'bot' || !ult.texto?.includes('*Total: ')) return;
+      lida = { texto: lida.texto };
+    }
     const comando = this.#ehTeste(numeroId) ? lida?.texto?.trim().toLowerCase() : '';
     const falso = comando === '#pedido', recomeca = comando === '#nova' || falso;
     if (!this.s || recomeca || agora - this.s.ultima > NOVA_APOS) {
@@ -165,7 +172,7 @@ export class Conversa extends DurableObject {
         s.prazos.responder = s.soltar = agora + (completa ? Math.min(1000, this.juntar) : this.juntar);
         s.cedo = !!this.cedo && !completa;
         if (s.cedo && !s.semCadastro) s.prazos.responder = Math.min(s.soltar, agora + this.cedo);
-      } // com uma pessoa atendendo, o bot fica quieto
+      } else if (s.semIa) s.prazos.voltar ??= agora; // com uma pessoa atendendo, o bot fica quieto
     }
     if (s.paraFila.length) s.prazos.fila = agora;
     await this.#salvarEPublicar();
@@ -179,6 +186,7 @@ export class Conversa extends DurableObject {
     if (s.feitos.includes(id)) return { ok: true }; // o app repetiu porque não recebeu a resposta
     const c = s.c, humano = ['atendente', 'recusado', 'cozinha'].includes(c.estado);
     texto = String(texto ?? '').trim();
+    if (['responder', 'assumir'].includes(tipo) && c.estado === 'atendente') { s.semIa = false; delete s.prazos.voltar; } // uma pessoa cuida daqui
     if (tipo === 'responder') {
       if (!texto) return nao('Escreva a resposta.');
       if (texto.length > 4000) return nao('Resposta grande demais.');
@@ -207,13 +215,7 @@ export class Conversa extends DurableObject {
         } else if (s.enviado && s.enviado === JSON.stringify(c.pedido) && !s.recusadoPelaComanda) c.estado = 'conferir'; // ainda espera a equipe
         else { c.estado = 'bot'; c.mostrada = ''; s.enviado = ''; }
         s.recusadoPelaComanda = false; s.falhas = 0; s.vez++;
-        // A IA tinha caído: o cliente ainda espera a resposta do bot, e não só o aviso de que ia chamar alguém.
-        if (s.semIa && c.msgs.at(-1)?.texto === CHAMAR) {
-          const aviso = c.msgs.pop();
-          c.msgs.splice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1, 0, aviso);
-        }
-        s.semIa = false;
-        if (c.msgs.at(-1)?.de === 'cliente') s.prazos.responder = Date.now();
+        this.#retomar();
       }
     } else if (tipo === 'confirmar' || tipo === 'recusar') {
       const ligada = await this.env.FILA.getByName('loja').ligada();
@@ -248,6 +250,26 @@ export class Conversa extends DurableObject {
     s.feitos = [...s.feitos, id].slice(-50);
     await this.#salvarEPublicar();
     return { ok: true };
+  }
+
+  /** A IA tinha caído: o cliente ainda espera a resposta do bot, e não só o aviso de que ia chamar alguém. */
+  #retomar() {
+    const s = this.s, c = s.c;
+    if (s.semIa && c.msgs.at(-1)?.texto === CHAMAR) {
+      const aviso = c.msgs.pop();
+      c.msgs.splice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1, 0, aviso);
+    }
+    s.semIa = false; delete s.prazos.voltar;
+    if (c.msgs.at(-1)?.de === 'cliente') s.prazos.responder = Date.now();
+  }
+  /** Ninguém assumiu e a IA voltou: o bot continua de onde parou. */
+  async #voltarSozinho() {
+    const s = this.s, c = s.c, vale = () => this.s === s && s.semIa && c === s.c && c.estado === 'atendente';
+    if (!vale() || Date.now() - s.ultima > NOVA_APOS || s.voltou === s.ultima) return; // uma vez por mensagem do cliente: a IA pode estar ligada e com defeito
+    if (!(await this.env.IA.getByName('loja').ligada())) { if (vale()) s.prazos.voltar = Date.now() + VOLTAR_A_CADA; return; }
+    if (!vale()) return;
+    Object.assign(c, { estado: s.semIa, motivo: '' }); s.falhas = 0; s.vez++; s.voltou = s.ultima;
+    this.#retomar();
   }
 
   /** O cartão do Pix não serviu: manda só o código, antes do que ainda falta sair. */
@@ -396,6 +418,7 @@ export class Conversa extends DurableObject {
       if (this.s !== s || s.prazos.apagar) return this.#salvar(); // falhou, ou o cliente escreveu agora
       return this.#apagarTudo();
     }
+    if (venceu('voltar')) await this.#voltarSozinho();
     venceu('publicar'); venceu('guardar'); // as cópias vão no fim
     if (venceu('fila')) await this.#paraFila();
     if (venceu('enviar')) await this.#enviarTudo();
@@ -511,6 +534,14 @@ export class Conversa extends DurableObject {
     }
 
     const cfg = this.#casa(), copia = structuredClone(s.c);
+    // Fora do horário, com o computador da loja desligado: ninguém viria. Diz quando abre e continua com o bot.
+    // No dia em que a pizzaria não abre, a primeira resposta é sempre essa; depois dela, a IA tira dúvidas.
+    if (local && s.c.estado === 'bot' && Bot.fechado(cfg)) {
+      const aviso = Bot.avisoFechado(cfg), falta = s.c.msgs.findLast(m => m.de !== 'cliente')?.texto !== aviso, ligada = await this.env.IA.getByName('loja').ligada();
+      if (velha()) return;
+      if (!ligada || cfg.fechadoHoje && !s.c.msgs.some(m => m.texto === aviso)) { if (falta) this.#dizer(aviso); return; }
+    }
+    if (velha()) return;
     let antes = copia.msgs.length;
     if (s.consulta?.vez === vez && s.consulta.pedidos) copia.situacao = s.consulta.pedidos;
     copia.cobrado = s.cobrado ?? ''; // só a cobrança que já saiu; a que espera a loja não conta
@@ -521,8 +552,8 @@ export class Conversa extends DurableObject {
       if (velha()) return;
       console.error('O bot não conseguiu responder:', e.status ?? '', e.name, local ? e.message : e.error?.error?.type ?? '');
       if (!erroFixo(e) && ++s.falhas < 3) { s.prazos.responder = Date.now() + 4000 * s.falhas; return; }
-      s.semIa = true;
-      return this.#pessoa(local ? (e.message.includes(DESLIGADA) ? `${DESLIGADA}.` : 'A IA local não respondeu.') : `O Claude não respondeu (${e.status ?? e.name}).`, CHAMAR);
+      const era = s.c.estado; // para onde a conversa volta quando a IA voltar
+      return this.#pessoa(local ? (e.message.includes(DESLIGADA) ? `${DESLIGADA}.` : 'A IA local não respondeu.') : `O Claude não respondeu (${e.status ?? e.name}).`, s.c.msgs.findLast(m => m.de !== 'cliente')?.texto === CHAMAR ? '' : CHAMAR, era);
     }
     const falta = s.soltar - Date.now(), { signal } = this.abortar;
     if (falta > 0 && !velha()) await new Promise(ok => { const t = setTimeout(ok, falta); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });

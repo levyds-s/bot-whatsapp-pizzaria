@@ -14,7 +14,9 @@ export function lerMensagem(m) {
     case 'video': return { texto: '[Vídeo, que você não vê]' + legenda(m.video?.caption) };
     case 'location': return { texto: '[Localização no mapa, que você não vê]' + legenda([m.location?.name, m.location?.address].filter(Boolean).join(', ')) };
     case 'button': return { texto: limpo(m.button?.text) };
-    case 'reaction': case 'sticker': case 'system': return null;
+    // 👍 na comanda é o "sim" de muita gente; conversa.js só usa se o bot espera a confirmação.
+    case 'reaction': return /^[👍👌✅]/u.test(m.reaction?.emoji ?? '') ? { texto: '👍', reacao: true } : null;
+    case 'sticker': case 'system': return null;
     default: return { texto: '[Mensagem de um tipo que você não consegue ler]' };
   }
 }

@@ -20,6 +20,8 @@
     "RESUMO_NO_FIM": "sim",
     // "sim": a IA local começa a pensar durante a pausa que junta as mensagens. "nao": só depois da pausa.
     "PENSAR_CEDO": "sim",
+    // Dias em que a pizzaria não abre, separados por vírgula (AAAA-MM-DD). O bot avisa e não anota pedido.
+    "FECHADO_EM": "2026-12-31",
     "MODELO": "claude-opus-5-6"
   },
   // Fotos do cardápio, em /cardapio/cardapio-N.jpg
