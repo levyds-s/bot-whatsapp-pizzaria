@@ -11,7 +11,7 @@ export default [
   { n: 15, f: ['quero um exagerado', 'o meu marido vai pagar aí viu', 'é pra entregar na rua 9 120', 'dinheiro, sem troco'], total: [null, null, null, 19], ok: c => c.pedido.tipo === 'entrega' && /pagar na pizzaria/.test(c.pedido.obs) },
   { n: 4, f: ['qual é os refrigerante que vocês têm de 2 l'], sim: false, estado: 'bot', ok: c => !/guaran|laranja/i.test(falas(c)) },
   { n: 5, f: ['tem o que de refrigerante?'], sim: false, estado: 'bot', ok: c => !/guaran[aá] 2|laranja 2|pepsi 2/i.test(falas(c)) },
-  { n: 6, f: ['eu vou querer uma pizza de 23 reais'], sim: false, estado: 'bot', ok: c => !/calabresa|mussarela|mista/i.test(falas(c)) },
+  { n: 6, f: ['eu vou querer uma pizza de 23 reais'], sim: false, estado: 'bot', ok: c => !/calabresa|mussarela|mista/i.test(falas(c)) && /Qual você quer/.test(falas(c)) },
   { n: 7, f: ['uma pizza de calabresa e uma 4 queijos grande, rua 9 120, pix', 'a de calabresa é G também'], total: [null, 68], ok: c => resumos(c) <= 1 },
   { n: 8, f: ['x-egg pra rua 9 120. 5 vai ser no pix e 7 vai ser no cartão'], total: 13, ok: c => c.pedido.divide?.length === 2 },
   { n: 17, f: ['3 bauru, rua 9 120', 'quero pagar uma parte no pix e o resto em dinheiro', '20 no pix', 'troco pra 50', 'só isso'], total: [null, null, null, null, 37], ok: c => /R\$ 20,00 no Pix e R\$ 17,00 em dinheiro/.test(falas(c)) && c.pedido.trocoPara === 50 },

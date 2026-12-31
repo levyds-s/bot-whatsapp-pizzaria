@@ -620,6 +620,10 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     }
     const tam = t.match(PERGUNTA_REFRI)?.[1];
     if (tam && !c.pedido.itens.some(i => t.includes(norm(i.nome))) && !/\b(?:quero|manda|coloca|bota|anota)\b/.test(t)) return r(`${refrisDe(medida(tam), cfg)}\n\nVai querer ${refris(medida(tam), cfg).length > 1 ? 'qual' : 'de outro tamanho'}?`);
+    // "Uma pizza de 23 reais": a IA citava sabores de outro preço.
+    const reais = !cfg.falta && t.match(/^(?:(?:oi|ola|boa noite|eu|vou querer|quero|queria|manda|me ve|tem) )*(?:uma |a )?pizza de (\d{2})(?: reais| conto| contos| real)?$/)?.[1];
+    const porTamanho = reais ? ['P', 'M', 'G'].map(x => [x, CARDAPIO.itens.filter(i => i.categoria === 'Pizzas' && i.precos[x] === reais * 100).map(i => i.nome)]).filter(([, l]) => l.length) : [];
+    if (porTamanho.length) return r(`Por ${brl(reais * 100)} temos:\n\n${porTamanho.map(([x, l]) => `*Tamanho ${x}:* ${lista(l)}.`).join('\n')}\n\nQual você quer?`);
     const nome = t.match(SO_PRECO)?.[1], iguais = nome && !cfg.falta ? CARDAPIO.itens.filter(i => norm(i.nome) === nome) : [];
     if (iguais.length === 1 && Object.keys(iguais[0].precos).length === 1 && iguais[0].categoria !== 'Bordas') return r(`${/^(coca|pepsi|cajuina|pitchulinha|vitamina|coxinha|batata|calabresa|carne)/.test(nome) ? 'A' : 'O'} ${iguais[0].nome} é ${brl(Object.values(iguais[0].precos)[0])}.\n\n${um(['Vai querer?', 'Quer pedir?'])}`);
     // Perguntamos se queria mais alguma coisa: "não" ou só a forma de pagamento levam ao resumo.
@@ -960,10 +964,12 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     // Mudança em pedido confirmado: a IA ora prometia, ora dizia que não dava. Quem decide é a equipe.
     if (c.altera && v.completo && !jaVista) texto = 'Posso pedir essa mudança para a equipe, que vê se ainda dá tempo. Ficaria assim:\n\n[[COMANDA]]\n\nTudo certo?';
     // A IA ainda pergunta o sabor ou o tamanho: a comanda sairia sem o item, ou com um tamanho que ninguém escolheu, e um "sim" fecharia errado.
-    const pendente = !(c.altera && v.completo) && texto.replace(/\[\[[^\]]*\]\]/g, '\n').split(/\n+|(?<=[.!?])\s+/).some(f => f.includes('?') && /\b(?:tamanho|sabor|sabores|p m ou g)\b|\bmedio\b.*\bou\b|\bou\b.*\bmedio\b/.test(norm(f)) && !/\b(?:outro|mais algum|borda)\b/.test(norm(f)) || /\b(?:falta\w*|preciso)\b.*\b(?:tamanho|sabor)\b/.test(norm(f)));
+    const pendente = !(c.altera && v.completo) && texto.replace(/\[\[[^\]]*\]\]/g, '\n').split(/\n+|(?<=[.!?])\s+/).some(f => f.includes('?') && !SO_JEITO.test(norm(f)) && /\b(?:tamanho|sabor|sabores|p m ou g)\b|\bmedio\b.*\bou\b|\bou\b.*\bmedio\b/.test(norm(f)) && !/\b(?:outro|mais algum|borda)\b/.test(norm(f)) || /\b(?:falta\w*|preciso)\b.*\b(?:tamanho|sabor)\b/.test(norm(f)));
     // Uma dúvida por vez: junto com "quer mais alguma coisa?", o "só isso" do cliente fechava com o item errado.
     if (pendente) { c.mostrada = ''; texto = texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n').split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(f.includes('?') && MAIS.test(norm(f)))).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim(); dizer(texto); return r; }
-    if (p.tipo === 'entrega' && !p.endereco && v.linhas.length && !texto.includes('?') && !/\b(?:endereco|rua)\b/.test(norm(texto))) texto += '\n\nMe passa a rua e o número?';
+    // Sem pergunta nenhuma, o cliente não sabe o que fazer. "..., viu?" não conta.
+    const comEndereco = t => p.tipo === 'retirada' || p.endereco || !v.linhas.length || t.split(/\n+|(?<=[.!?])\s+/).some(f => f.includes('?') && !SO_JEITO.test(norm(f))) || /\b(?:endereco|rua)\b/.test(norm(t)) ? t : t + (p.tipo ? '\n\nMe passa a rua e o número?' : '\n\nMe passa a rua e o número? Se vier buscar, é só avisar.');
+    texto = comEndereco(texto);
     // O resumo só sai quando o cliente não quer mais nada (Levy, 30/12). Antes disso, o bot anota e pergunta se tem mais.
     if (cfg.resumoNoFim && !c.viu && !c.altera) {
       const itens = x => JSON.stringify(validar(x, {}).linhas), mudou = itens(veio) !== itens(p), avancou = JSON.stringify(veio) !== JSON.stringify(p);
@@ -986,6 +992,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
           if (!c.fim) c.perguntado = true;
         }
         c.mostrada = '';
+        if (texto) texto = comEndereco(texto);
         dizer(texto || 'Certo! Vai querer mais alguma coisa?');
         return r;
       }
