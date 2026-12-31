@@ -710,9 +710,24 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   const temPix = p => p.divide ? p.divide.some(x => x.forma === 'pix') : p.pagamento === 'pix';
   const ALTERADO = (c, v) => `Anotei a mudança! 🧡 O total ${v.total === c.altera.total ? 'continua' : 'passa a ser'} *${brl(v.total)}*.\n\nComo seu pedido já tinha sido confirmado, a equipe vai ver se ainda dá tempo de mudar. Eu te aviso por aqui.${temPix(c.pedido) && temPix(c.altera.pedido) && v.total > c.altera.total ? '\n\nPor enquanto não pague nada a mais: se der certo, eu mando só a diferença.' : temPix(c.altera.pedido) && !temPix(c.pedido) ? '\n\nSe ainda não pagou o Pix, espere a resposta da equipe. Se já pagou, me avisa.' : ''}`;
 
+  // "O de sempre", "o mesmo de ontem", "mesmo endereço": c.anterior é o último pedido confirmado deste cliente (conversa.js).
+  // A IA só fica sabendo dele quando o cliente toca no assunto: não demora mais e não oferece por conta própria.
+  const VEZ = '(?:sempre|ontem|(?:a |da |na )?(?:ultima|outra) vez|antes|semana passada|domingo|segunda|quarta|quinta|sexta|sabado)';
+  const REPETE = new RegExp(`\\b(?:(?:o|a|os|as) de sempre|(?:meu|minha|pedido) de sempre|como sempre|mesm[oa]s? (?:pedido|coisa)|(?:mesm[oa]s?|iguais|igual) (?:(?:pedido|coisa) )?(?:a |ao |o |que |eu |pedi |da |de |do |na |no )*${VEZ}|pedido (?:de |da |do )?${VEZ}|ultimo pedido|repet(?:e|ir|i) (?:o |meu |aquele )*pedido)\\b|^(?:(?:oi|ola|boa noite|quero|queria|vou querer|manda|me ve|pode ser) )*o mesmo(?: por favor| pfv)?$`);
+  const MESMO_LUGAR = /\b(?:mesm[oa]s? (?:endereco|lugar|rua|casa|local)|endereco (?:de sempre|e o mesmo|o mesmo|da (?:ultima|outra) vez))\b/;
+  function lembrete(c, cfg, fala) {
+    const a = c.anterior, repete = !c.pedido.itens.length && REPETE.test(fala) && !PROBLEMA.test(fala) && !CANCELA.test(fala), lugar = !c.pedido.endereco && !cfg.cadastro && (repete || MESMO_LUGAR.test(fala));
+    if (!repete && !lugar) return '';
+    const itens = (a?.itens ?? []).map(({ nome, categoria, tamanho, segundoSabor, borda, qtd, obs }) => ({ nome, categoria, tamanho, segundoSabor, borda, qtd, obs }));
+    return [repete && (itens.length ? ` O último pedido deste cliente foi: ${JSON.stringify(itens)}. Se ele quer repetir, ponha esses itens em "itens", com o que ele mudou agora, e diga na resposta quais são, em uma frase, sem preço. A forma de pagamento, pergunte.`
+      : ' Você não tem acesso ao pedido anterior deste cliente. Não invente: diga com gentileza que não achou e pergunte o que ele quer. Não precisa chamar o atendente.'),
+    lugar && (a?.endereco ? ` O endereço da última entrega foi: ${[a.endereco, a.referencia, a.bairro && `bairro ${a.bairro}`].filter(Boolean).join(', ')}. ${repete ? 'Use esse, se ele não disser outro.' : 'É esse que ele quer: preencha e diga na resposta qual é.'}` : MESMO_LUGAR.test(fala) ? ' Você não tem o endereço anterior deste cliente: peça a rua e o número.' : '')].filter(Boolean).join('');
+  }
+
   /** Outro pedido na mesma conversa: a IA lê só daqui para a frente, para não juntar com o anterior. O endereço continua. */
   function abrirOutro(c, desde) {
     const { endereco, referencia, bairro, cliente } = c.pedido;
+    c.anterior = structuredClone(c.pedido);
     Object.assign(c, { estado: 'bot', pedido: { ...vazio(), endereco, referencia, bairro, cliente }, mostrada: '', motivo: '', resumo: '', notas: [], duvidas: [], viu: false, lembrado: '', cobrado: '', valorPix: undefined, fim: false, perguntado: false, desde, outro: 'novo' });
     delete c.altera; delete c.confirmado;
   }
@@ -806,6 +821,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     const falasCliente = c.msgs.filter(m => m.de === 'cliente').map(m => m.texto).join('\n');
     const alergia = temAlergia(norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' ')));
     const novas = norm(c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
+    if (min === null) turnos.at(-1).content += lembrete(c, cfg, novas);
     // Só "sim" depois da comanda: a IA não pode mexer nas observações e fazer a comanda mudar.
     const soSim = SO_SIM.test(novas) && !!c.mostrada && c.mostrada === marca(c.pedido);
     let r, p = c.pedido, v, erros, semLado = false, quis = false;

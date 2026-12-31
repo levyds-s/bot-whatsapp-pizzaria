@@ -133,6 +133,14 @@ const testes = {
     assert.equal(t.saiu.length, antes + 1); assert.equal(t.saiu.at(-1).to, PARA);
     const c = await t.conversa(); assert.equal(c.estado, 'cozinha'); assert(c.msgs.at(-1).texto.includes('já saiu'));
   },
+  '"o de sempre": a conversa nova sabe o último pedido confirmado': async t => {
+    await fechar(t); const p = await t.pega('/bot/pedido');
+    await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }, { id: 'situacao:' + p.corpo.pedidoId, status: 200, corpo: { estado: 'confirmado', numero: 7 } }]);
+    await ate(() => t.disse('Pedido confirmado'), 'confirmado');
+    await t.meta('#nova'); await ate(() => t.disse('Conversa nova'), 'nova');
+    t.respostas.push(R({ resposta: 'Uma Calabresa G, como da outra vez!' })); await t.meta('quero o de sempre'); await ate(() => t.disse('como da outra vez'), 'resposta');
+    const u = t.claude.at(-1).messages.at(-1).content; assert(u.includes('último pedido deste cliente foi') && u.includes('Calabresa'), u);
+  },
   'aviso de pronto enquanto o bot pensa: sai o aviso e a resposta, e os dois ficam na conversa': async t => {
     await fechar(t); const p = await t.pega('/bot/pedido'), id = p.corpo.pedidoId;
     await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }, { id: 'situacao:' + id, status: 200, corpo: { estado: 'confirmado', numero: 7 } }]);

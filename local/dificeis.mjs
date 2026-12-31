@@ -3,6 +3,7 @@
 const falas = c => c.msgs.filter(m => m.de === 'bot').map(m => m.texto).join('\n'), ultima = c => c.msgs.filter(m => m.de === 'bot' && m.tipo !== 'cardapio').at(-1)?.texto ?? '';
 const itens = c => c.pedido.itens.map(i => `${i.qtd}x ${i.nome}${i.tamanho ? ' ' + i.tamanho : ''}${i.segundoSabor ? '/' + i.segundoSabor : ''}${i.borda ? '+' + i.borda : ''}`).sort().join(', ');
 const tudo = c => JSON.stringify(c.pedido), R = 'rua 9 120';
+const antes = c => { c.anterior = { ...c.pedido, tipo: 'entrega', endereco: 'Rua 9, 120', bairro: 'Residencial Raquel de Queiroz', pagamento: 'pix', itens: [{ nome: 'Bauru', categoria: 'Sanduíches', tamanho: '', qtd: 2, obs: 'sem ovo' }, { nome: 'Coca-cola 1L', categoria: 'Bebidas', tamanho: '', qtd: 1, obs: '' }] }; };
 const duvida = (n, f, ok) => ({ n, f, sim: false, estado: 'bot', ok });
 export default [
   // Pedido
@@ -26,6 +27,12 @@ export default [
   { n: 18, f: [`quero 2 pizza grande, uma portuguesa e a outra carne de sol, capricha viu, ${R}, vou passar o cartão`], total: 68 },
   { n: 19, f: ['uma calabresa', 'a grande', 'e uma coca', 'a de 2 litros', `${R} pix`], total: [null, null, null, null, 46] },
   { n: 20, f: [`2 pastel de carne de sol e 1 de frango, ${R}, pix`, 'inverte, 2 de frango e 1 de carne de sol'], total: [25, 25], ok: c => /1x Pastel carne de sol/.test(itens(c)) && /2x Pastel frango/.test(itens(c)) },
+  // O de sempre: c.anterior é o último pedido confirmado (no WhatsApp, vem do histórico)
+  { n: 21, inicio: antes, f: ['boa noite, quero o de sempre', 'pix'], total: [35, 35], ok: c => /sem ovo/i.test(tudo(c)) && /bauru/i.test(c.msgs[1].texto) },
+  { n: 22, inicio: antes, f: ['manda o mesmo de ontem, só que sem a coca. no pix'], total: 25 },
+  { n: 23, inicio: antes, f: ['um x-egg no mesmo endereço, pix'], total: 12, ok: c => /9/.test(c.pedido.endereco) && /120/.test(c.pedido.endereco) },
+  { n: 24, f: ['quero o de sempre'], sim: false, estado: 'bot', ok: c => !c.pedido.itens.length && /n[ãa]o/i.test(ultima(c)) },
+  { n: 25, inicio: antes, f: ['boa noite, um x-egg, rua 9 120, pix'], total: 12, ok: c => !/bauru|sempre|[úu]ltim/i.test(falas(c)) },
   // Dúvida
   duvida(30, ['qual a diferença do bauru pro x-egg?'], c => /presunto/i.test(ultima(c))),
   duvida(31, ['o que vem na maria bonita?'], c => /carne de sol/i.test(ultima(c)) && /bacon/i.test(ultima(c)) && /calabresa/i.test(ultima(c))),

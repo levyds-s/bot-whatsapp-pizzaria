@@ -74,6 +74,15 @@ export class Historico extends DurableObject {
     return { lista: lista.map(l => JSON.parse(l.dados)), mais: linhas.length > lista.length };
   }
 
+  /** O último pedido que a equipe confirmou para este cliente, para "quero o de sempre". */
+  async ultimoPedido(nome) {
+    for (const l of this.sql.exec('SELECT dados FROM conversas WHERE nome = ? ORDER BY inicio DESC LIMIT 20', nome)) {
+      const c = JSON.parse(l.dados);
+      if ((c.confirmado || c.estado === 'cozinha') && c.pedido?.itens?.length) return c.pedido;
+    }
+    return null;
+  }
+
   async apagar(nome) {
     this.ctx.storage.transactionSync(() => { for (const t of ['conversas', 'clientes', 'uso']) this.sql.exec(`DELETE FROM ${t} WHERE nome = ?`, nome); });
   }

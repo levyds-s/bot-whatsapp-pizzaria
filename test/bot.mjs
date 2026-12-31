@@ -364,5 +364,14 @@ await t('divisão por extenso, troco inventado, "sim sim", fim do pedido e alerg
   for(const s of ['n','pronto','é isso','somente isso','não precisa','nenhuma','fechou','apenas isso','tá bom assim']){const c=await vai('calabresa G no pix',{pagamento:'pix'},{resumoNoFim:true});assert(!c.msgs.at(-1).texto.includes('Total:'));c.msgs.push({de:'cliente',texto:s});await responder(c,{resumoNoFim:true},fila(R({pedido:{}})));assert(c.msgs.at(-1).texto.includes('*Total:'),s)}
   assert.notEqual((await vai('calabresa G, não tenho alergia a nada')).estado,'atendente');assert.equal((await vai('não tenho alergia, mas meu filho é alérgico a leite')).estado,'atendente');
 });
+await t('"o de sempre" e "mesmo endereço": a IA recebe o último pedido só quando o cliente fala nele',async()=>{
+  const ant=P({endereco:'Rua 9, 120',bairro:'Residencial Raquel de Queiroz',itens:[{nome:'Bauru',categoria:'Sanduíches',qtd:2,obs:'sem ovo'}]});
+  const nota=async(fala,{anterior=ant,cfg={},pedido}={})=>{const c=conv(fala);c.anterior=anterior;if(pedido)c.pedido=pedido;let u='';await responder(c,cfg,async x=>{u=x.at(-1).content;return R({pedido:{}})});return u};
+  for(const f of ['quero o de sempre','o mesmo de ontem por favor','manda igual da última vez','repete meu pedido','quero o mesmo pedido da outra vez','boa noite, quero o mesmo','o mesmo que eu pedi ontem','meu pedido de sempre']){const u=await nota(f);assert(u.includes('último pedido deste cliente foi')&&u.includes('sem ovo')&&u.includes('Rua 9, 120'),f)}
+  for(const f of ['2 bauru, rua 9 120','um x-egg e outro igual sem ovo','da última vez veio frio','o mesmo sabor nas duas','vocês abrem sexta?'])assert(!(await nota(f)).includes('último pedido'),f);
+  assert((await nota('quero o de sempre',{anterior:null})).includes('Não invente'));
+  assert((await nota('um bauru, mesmo endereço')).includes('última entrega foi: Rua 9, 120'));
+  assert(!(await nota('um bauru, mesmo endereço',{cfg:{cadastro:'Rua 5, 10'}})).includes('última entrega'));
+  assert(!(await nota('quero o mesmo da outra vez',{pedido:P()})).includes('último pedido'))});
 }
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');
