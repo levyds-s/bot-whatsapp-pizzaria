@@ -19,6 +19,7 @@ export class Historico extends DurableObject {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS conversas (id TEXT PRIMARY KEY, nome TEXT NOT NULL, inicio INTEGER NOT NULL, busca TEXT NOT NULL, dados TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS conversas_nome ON conversas (nome, inicio);
+      CREATE INDEX IF NOT EXISTS conversas_inicio ON conversas (inicio);
       CREATE TABLE IF NOT EXISTS clientes (nome TEXT PRIMARY KEY, ultima INTEGER NOT NULL, id TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS clientes_ultima ON clientes (ultima);
       CREATE TABLE IF NOT EXISTS uso (nome TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
@@ -52,6 +53,17 @@ export class Historico extends DurableObject {
       if (c) lista.push({ ...JSON.parse(c.dados), ...(texto && { achada: l.cursor }) });
     }
     return { lista, proxima: linhas.length > PAGINA ? pagina.at(-1).cursor : 0, cheio: this.#total() >= MAX_TOTAL * 0.85 };
+  }
+
+  /** Quem conversou entre "de" e "ate": um item por cliente, com a última conversa dele naquele período. */
+  async doDia({ de, ate }) {
+    const lista = new Map();
+    // Uma conversa acaba depois de 6 horas parada: a que chegou até aqui começou no máximo poucos dias antes.
+    for (const l of this.sql.exec('SELECT dados FROM conversas WHERE inicio >= ? AND inicio < ? ORDER BY inicio', de - 3 * 86400_000, ate)) {
+      const c = JSON.parse(l.dados);
+      if (c.msgs.some(m => m.hora >= de && m.hora < ate)) lista.set(c.nome, c);
+    }
+    return { lista: [...lista.values()] };
   }
 
   /** Conversas do cliente que começaram antes de "antes", da mais nova para a mais velha. Com "ate", todas até lá. */

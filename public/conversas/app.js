@@ -26,12 +26,28 @@ function quando(ms) {
   if (d.toDateString() === ontem.toDateString()) return 'ontem ' + hora(ms);
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', ...(d.getFullYear() !== hoje.getFullYear() && { year: '2-digit' }) });
 }
+// O dia da pizzaria vira às 4h, como na comanda.
+const VIRA = 4;
+const diaDe = ms => { const d = new Date(ms - VIRA * 3600_000); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(x => String(x).padStart(2, '0')).join('-'); };
+const comeco = (d, mais = 0) => { const [a, m, x] = d.split('-').map(Number); return new Date(a, m - 1, x + mais, VIRA).getTime(); };
+const vizinho = (d, mais) => diaDe(comeco(d, mais));
+let diaVisto = ''; // vazio: hoje. Outro dia: 'AAAA-MM-DD', com as conversas dele em doDia
+const doDia = new Map();
+let diaPronto = '', diaFalhou = false;
+function nomeDoDia(d) {
+  if (d === diaDe(Date.now())) return 'Hoje';
+  if (d === vizinho(diaDe(Date.now()), -1)) return 'Ontem';
+  return new Date(comeco(d)).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', ...(d.slice(0, 4) !== diaDe(Date.now()).slice(0, 4) && { year: 'numeric' }) });
+}
 const nome = c => c.pedido?.cliente?.trim() || telefone(c.fone);
 const ultima = c => c.msgs.at(-1)?.hora ?? c.ultima;
 const inicio = c => c.inicio ?? c.msgs[0]?.hora ?? c.ultima;
 /** O que mostrar de um cliente: a conversa de agora ou, sem ela, a última encerrada. */
 const temAlgo = c => c.msgs.length > 0 || c.estado !== 'bot';
-const atual = n => { const c = conversas.get(n); return c && temAlgo(c) ? c : antigas.get(n) ?? c; };
+const atual = n => {
+  if (diaVisto) { const v = doDia.get(n), c = conversas.get(n); return c && v?.hid === c.hid ? c : v; }
+  const c = conversas.get(n); return c && temAlgo(c) ? c : antigas.get(n) ?? c;
+};
 const viva = c => conversas.get(c.nome) === c;
 const espera = c => ['atendente', 'recusado'].includes(c.estado) && c.msgs.at(-1)?.de !== 'atendente';
 const PASSO = { pronto: ['Pronto', 'verde'], saiuEntrega: ['Saiu para entrega', 'verde'], finalizado: ['Finalizado', 'neutro'], cancelado: ['Cancelado na comanda', 'vermelho'] };
@@ -89,6 +105,7 @@ async function buscar() {
     dentro = true;
     $('#entrar').hidden = true; $('#app').hidden = false;
     avisar('');
+    if (diaVisto) carregarDia(); // se falhou antes
     desenhar();
     if (irDepois) irConversa(irDepois);
     if (!conferiuAvisos) conferirAvisos();
@@ -132,7 +149,7 @@ async function carregarAntigas(mais = false) {
 async function carregarAnteriores(n, ate = 0) {
   const a = anteriores.get(n) ?? { lista: [], mais: true, carregando: false }, c = atual(n);
   if (a.carregando || !a.mais || !c) return;
-  anteriores.set(n, a); a.carregando = true; a.falhou = false;
+  anteriores.set(n, a); if (ate) a.mostrar = true; a.carregando = true; a.falhou = false;
   try {
     const r = await (await api(`anteriores?conversa=${encodeURIComponent(n)}&antes=${a.lista.length ? inicio(a.lista[0]) : inicio(c)}&ate=${ate}`)).json();
     if (anteriores.get(n) !== a) return; // apagada ou saiu enquanto carregava
@@ -144,7 +161,8 @@ async function carregarAnteriores(n, ate = 0) {
 
 function pedirSenha(erro) {
   clearTimeout(relogio); desligar();
-  for (const m of [conversas, antigas, anteriores]) m.clear();
+  for (const m of [conversas, antigas, anteriores, doDia]) m.clear();
+  diaVisto = diaPronto = '';
   desde = chegou = carregou = proxima = 0; busca = { q: '', lista: [], proxima: 0 }; dentro = false; mostrada = marca = '';
   tocando?.pause();
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
@@ -160,9 +178,10 @@ function desenhar() { desenharLista(); desenharConversa(); desenharAcabou(); }
 function desenharLista() {
   const q = simples($('#busca').value.trim()), numeros = q.replace(/\D/g, '');
   const texto = c => simples([nome(c), c.cadastro, c.pedido?.endereco, ...c.msgs.map(m => m.texto)].join('\n'));
-  const nomes = [...new Set([...conversas.keys(), ...antigas.keys()])], doServidor = new Set(busca.q === q ? busca.lista.map(c => c.nome) : []);
-  // Depois da primeira página, o que a busca trouxe de mais velho só aparece na ordem certa com as páginas do meio.
-  const naPagina = c => viva(c) || !proxima || ultima(c) >= proxima || c.nome === aberta;
+  const nomes = diaVisto ? [...doDia.keys()] : [...new Set([...conversas.keys(), ...antigas.keys()])], doServidor = new Set(busca.q === q ? busca.lista.map(c => c.nome) : []);
+  // Sem busca, só o dia escolhido. A busca olha todos os dias.
+  const hoje = comeco(diaDe(Date.now()));
+  const naPagina = c => diaVisto || ultima(c) >= hoje || c.nome === aberta;
   const achadas = nomes.map(atual).filter(c => temAlgo(c) || c.nome === aberta)
     .filter(c => !q ? naPagina(c) : doServidor.has(c.nome) || texto(c).includes(q) || (numeros.length > 3 && !/[a-z]/.test(q) && c.fone.includes(numeros))).sort((a, b) => ultima(b) - ultima(a));
   $('#lista').replaceChildren(...achadas.map(c => {
@@ -177,12 +196,20 @@ function desenharLista() {
     if (c.nome === aberta) b.setAttribute('aria-current', 'true');
     return el('li', '', b);
   }));
-  const todas = [...conversas.values()].filter(temAlgo), pessoas = todas.filter(espera).length, conferir = todas.filter(c => c.estado === 'conferir').length;
-  const total = pessoas || conferir ? `${todas.length}` : `${todas.length} ${todas.length === 1 ? 'conversa' : 'conversas'} em 24 h`;
+  const chama = c => espera(c) || (c.estado === 'conferir' && !c.enviando && !c.decisao), vivas = [...conversas.values()].filter(temAlgo);
+  const todas = diaVisto ? [...doDia.keys()].map(atual) : nomes.map(atual).filter(c => temAlgo(c) && ultima(c) >= hoje);
+  const pessoas = todas.filter(c => viva(c) && espera(c)).length, conferir = todas.filter(c => viva(c) && c.estado === 'conferir').length;
+  const total = pessoas || conferir ? `${todas.length}` : `${todas.length} ${todas.length === 1 ? 'conversa' : 'conversas'}`;
+  // Quem ficou esperando ontem não some em silêncio quando o dia vira.
+  const velhas = vivas.filter(c => chama(c) && ultima(c) < hoje), p = $('#pendentes');
+  p.hidden = !!diaVisto || !!q || !velhas.length;
+  p.textContent = `${velhas.length} de ${nomeDoDia(diaDe(hoje - 1)).toLowerCase()} sem resposta`;
+  $('#dia-nome').textContent = q ? 'Todos os dias' : nomeDoDia(diaVisto || diaDe(Date.now()));
+  $('#dia').max = diaDe(Date.now()); $('#dia').value = diaVisto || diaDe(Date.now()); $('#dia-depois').disabled = !diaVisto;
   $('#contagem').replaceChildren(...[[total, 'neutro'], conferir && [`${conferir} a conferir`, 'amarelo'], pessoas && [`${pessoas} sem resposta`, 'vermelho']].filter(Boolean).map(([t, cor]) => el('span', cor, t)));
   $('#vazia').hidden = achadas.length > 0;
-  $('#vazia').textContent = q ? (busca.q === q ? 'Nenhuma conversa com isso.' : 'Procurando…') : carregou ? 'Nenhuma conversa ainda. Quando um cliente escrever, ela aparece aqui.' : 'Carregando as conversas…';
-  $('#mais').hidden = !(q ? busca.q === q && busca.proxima : proxima);
+  $('#vazia').textContent = q ? (busca.q === q ? 'Nenhuma conversa com isso.' : 'Procurando…') : diaVisto ? (diaFalhou ? 'Sem conexão. Tentando de novo.' : diaPronto === diaVisto ? 'Nenhuma conversa neste dia.' : 'Carregando as conversas…') : carregou ? 'Nenhuma conversa hoje. Quando um cliente escrever, ela aparece aqui.' : 'Carregando as conversas…';
+  $('#mais').hidden = !(q ? busca.q === q && busca.proxima : !diaVisto && proxima >= hoje);
 }
 
 function mensagem(c, m) {
@@ -350,8 +377,8 @@ function desenharConversa() {
     for (const k in lidas) if (Date.now() - lidas[k] > 3 * 86400_000) delete lidas[k];
     try { localStorage.setItem('lidas', JSON.stringify(lidas)); } catch {}
   }
-  const deAgora = conversas.get(aberta), a = anteriores.get(aberta);
-  const agora = [c.nome, c.hid, c.n, c.digitando, viva(c), loja, deAgora?.n, a?.lista.length, a?.mais, a?.falhou].join();
+  const deAgora = diaVisto && !viva(c) ? null : conversas.get(aberta), a = anteriores.get(aberta);
+  const agora = [c.nome, c.hid, c.n, c.digitando, viva(c), loja, deAgora?.n, a?.lista.length, a?.mais, a?.falhou, a?.mostrar, diaVisto].join();
   if (agora === marca) return; // nada mudou: não mexe na rolagem nem no que está selecionado
   marca = agora;
   const f = telefone(c.fone);
@@ -364,14 +391,15 @@ function desenharConversa() {
   const outra = mostrada !== c.nome, novas = [];
   if (outra) { tocando?.pause(); msgs.replaceChildren(); noFim = true; mostrada = c.nome; }
   let ontem = '';
-  if (a?.mais && (a.lista.length || a.falhou)) novas.push(['mais' + a.falhou + a.lista.length, () => {
-    const b = el('button', 'anteriores', a.falhou ? 'Não carregou. Tentar de novo' : 'Ver conversas anteriores');
-    b.type = 'button'; b.onclick = () => carregarAnteriores(c.nome);
+  const antiga = antigas.get(c.nome), acima = (a?.lista ?? []).filter(x => x.hid !== c.hid);
+  if (antiga && antiga !== c && antiga.hid !== c.hid && inicio(antiga) < inicio(c) && !acima.some(x => x.hid === antiga.hid)) acima.push(antiga);
+  const escondidas = !a?.mostrar && acima.length > 0; // as de outros dias só aparecem quando a pessoa pede
+  if (escondidas || (a?.mais && (a.lista.length || a.falhou))) novas.push(['mais' + escondidas + a?.falhou + a?.lista.length, () => {
+    const b = el('button', 'anteriores', !escondidas && a.falhou ? 'Não carregou. Tentar de novo' : 'Ver conversas anteriores');
+    b.type = 'button'; b.onclick = () => { if (!escondidas) return carregarAnteriores(c.nome); noFim = false; anteriores.set(c.nome, Object.assign(a ?? { lista: [], mais: true, carregando: false }, { mostrar: true })); desenharConversa(); };
     return b;
   }]);
-  const antiga = antigas.get(c.nome), acima = (a?.lista ?? []).filter(x => x.hid !== c.hid);
-  if (antiga && antiga !== c && antiga.hid !== c.hid && !acima.some(x => x.hid === antiga.hid)) acima.push(antiga);
-  for (const v of [...acima, c]) v.msgs.forEach((m, i) => {
+  for (const v of [...(escondidas ? [] : acima), c]) v.msgs.forEach((m, i) => {
     if (dia(m.hora) !== ontem) { const d = ontem = dia(m.hora); novas.push(['dia' + d, () => el('p', 'dia', d)]); }
     novas.push([`${v.hid ?? ''}${i}${JSON.stringify(m)}`, () => mensagem(v, m)]);
   });
@@ -415,6 +443,7 @@ function desenharResposta(c, agora) {
   const r = rascunhos.get(c.nome);
   if (r?.id && !ocupado && c.msgs.some(m => m.id === r.id)) { rascunhos.delete(c.nome); campo.value = ''; falhar(''); ajustar(); }
   $('#encerrada').hidden = !!agora;
+  $('#encerrada').textContent = diaVisto && conversas.has(c.nome) ? 'Conversa de outro dia. Para responder, volte para hoje.' : 'Conversa encerrada. Se o cliente escrever de novo, dá para responder por aqui.';
   $('#responder').hidden = !(agora && humano(agora));
   // Com o pedido na cozinha, o bot já está atendendo: não há o que devolver, e escrever assume a conversa.
   const comBot = agora?.estado === 'cozinha';
@@ -510,8 +539,33 @@ $('#lista').addEventListener('click', e => {
 });
 $('#voltar').addEventListener('click', () => history.back());
 addEventListener('popstate', e => { aberta = e.state?.aberta ?? ''; abrir(); });
+/** Troca o dia da lista. Vazio ou hoje: volta para hoje. */
+async function verDia(d) {
+  const hoje = diaDe(Date.now());
+  diaVisto = d && d < hoje ? d : ''; diaPronto = ''; diaFalhou = false; doDia.clear(); anteriores.clear(); marca = '';
+  $('#busca').value = '';
+  if (aberta) { aberta = ''; history.replaceState({ aberta }, ''); }
+  $('#rolagem').scrollTop = 0; desenhar();
+  await carregarDia();
+}
+async function carregarDia() {
+  const d = diaVisto;
+  if (!d || diaPronto === d) return;
+  try {
+    const r = await (await api(`dia?de=${comeco(d)}&ate=${comeco(d, 1)}`)).json();
+    if (d !== diaVisto) return; // já escolheu outro
+    for (const c of r.lista) if (!apagadas.has(c.hid)) doDia.set(c.nome, c);
+    diaPronto = d; diaFalhou = false;
+  } catch (e) { if (e.status === 401) return pedirSenha('Entre de novo para continuar.'); if (d !== diaVisto) return; diaFalhou = true; }
+  desenhar();
+}
+$('#dia-antes').addEventListener('click', () => verDia(vizinho(diaVisto || diaDe(Date.now()), -1)));
+$('#dia-depois').addEventListener('click', () => verDia(vizinho(diaVisto, 1)));
+$('#dia').addEventListener('click', () => { try { $('#dia').showPicker(); } catch {} });
+$('#dia').addEventListener('change', () => { const d = $('#dia').value; if (/^20\d\d-/.test(d)) verDia(d); });
+$('#pendentes').addEventListener('click', () => verDia(diaDe(comeco(diaDe(Date.now())) - 1)));
 let digitou = 0;
-$('#busca').addEventListener('input', () => { clearTimeout(digitou); desenharLista(); if ($('#busca').value.trim()) digitou = setTimeout(carregarAntigas, 350); });
+$('#busca').addEventListener('input', () => { clearTimeout(digitou); if (diaVisto) { diaVisto = ''; doDia.clear(); anteriores.clear(); if (aberta) { marca = ''; desenharConversa(); } } desenharLista(); if ($('#busca').value.trim()) digitou = setTimeout(carregarAntigas, 350); });
 $('#mais').addEventListener('click', () => carregarAntigas(true));
 // Recusar e apagar pedem confirmação.
 const caixa = $('#confirmar');
@@ -531,7 +585,7 @@ async function apagarTudo() {
   try {
     await api('apagar', { conversa: n });
     for (const c of [conversas.get(n), antigas.get(n), ...(anteriores.get(n)?.lista ?? [])]) if (c?.hid) apagadas.add(c.hid);
-    for (const m of [conversas, antigas, anteriores, rascunhos]) m.delete(n);
+    for (const m of [conversas, antigas, anteriores, rascunhos, doDia]) m.delete(n);
     busca.lista = busca.lista.filter(c => c.nome !== n);
     caixa.close();
     if (aberta === n) history.back(); else desenhar();
@@ -649,12 +703,13 @@ $('#avisos-testar').addEventListener('click', () => tentarAvisos($('#avisos-test
 // O toque no aviso abre a conversa certa, agora ou assim que ela carregar.
 let irDepois = decodeURIComponent(location.hash.slice(1));
 function irConversa(n) {
+  if (diaVisto && conversas.has(n)) verDia('');
   if (!atual(n)) { irDepois = dentro ? '' : n; return; }
   irDepois = '';
   if (n === aberta) return;
   history[aberta ? 'replaceState' : 'pushState']({ aberta: n }, '', '/conversas/'); aberta = n; abrir();
 }
-if (temAvisos) navigator.serviceWorker.addEventListener('message', async e => { if (typeof e.data?.abrir !== 'string') return; irDepois = e.data.abrir; if (dentro && atual(irDepois)) irConversa(irDepois); else buscar(); });
+if (temAvisos) navigator.serviceWorker.addEventListener('message', async e => { if (typeof e.data?.abrir !== 'string') return; irDepois = e.data.abrir; if (dentro && (atual(irDepois) || conversas.has(irDepois))) irConversa(irDepois); else buscar(); });
 
 // Versão nova no servidor: carrega sozinha, sem atrapalhar quem está escrevendo, ouvindo ou decidindo.
 let versao = '';

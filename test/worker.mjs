@@ -467,6 +467,8 @@ const testes = {
     // Outra conversa não apaga a primeira.
     await t.meta('#nova'); await t.meta('quero pedir de novo'); await ate(() => t.disse('Segunda'), 'segunda'); await espera(300);
     const { lista } = await le('historico'); assert.equal(lista.length, 1); assert(lista[0].msgs.some(m => m.texto === 'Segunda')); assert(!lista[0].msgs.some(m => m.texto === 'Primeira'));
+    const agora = Date.now(), dia = await le(`dia?de=${agora - 3600_000}&ate=${agora + 3600_000}`); assert.equal(dia.lista.length, 1); assert.equal(dia.lista[0].hid, lista[0].hid);
+    assert.deepEqual((await le(`dia?de=${agora - 90_000_000}&ate=${agora - 7200_000}`)).lista, []); assert((await le('dia?de=1&ate=9e15')).erro);
     const velhas = await le(`anteriores?conversa=${conversa}&antes=${lista[0].inicio}`); assert.equal(velhas.lista.length, 1); assert.equal(velhas.mais, false); assert(velhas.lista[0].msgs.some(m => m.texto === 'Primeira'));
     const achou = (await le('historico?q=CALABRESA')).lista; assert.equal(achou.length, 1); assert.equal(achou[0].achada, velhas.lista[0].inicio);
     assert.equal((await le('historico?q=99999-0000')).lista.length, 1); assert.equal((await le('historico?q=lasanha')).lista.length, 0);

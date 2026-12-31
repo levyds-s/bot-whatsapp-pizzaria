@@ -130,6 +130,10 @@ export async function painel(req, env, url) {
   if (rota === 'POST comando') return comando(req, env);
   if (rota === 'POST apagar') return apagar(req, env);
   if (rota === 'GET historico') return json(await historico.listar({ antes: Number(p.get('antes')) || 0, q: (p.get('q') ?? '').slice(0, 100) }));
+  if (rota === 'GET dia') {
+    const de = Number(p.get('de')), ate = Number(p.get('ate'));
+    return de > 0 && ate > de && ate - de <= 2 * 86400_000 ? json(await historico.doDia({ de, ate })) : json({ erro: 'Dia inválido.' }, 400);
+  }
   if (rota === 'GET anteriores') return json(await historico.anteriores({ nome: p.get('conversa') ?? '', antes: Number(p.get('antes')) || 0, ate: Number(p.get('ate')) || 0 }));
   if (rota !== 'GET lista') return json({ erro: 'Não existe.' }, 404);
   // Quem usa o app sempre não precisa digitar a senha de novo a cada mês.
