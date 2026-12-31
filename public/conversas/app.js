@@ -266,6 +266,9 @@ const descer = () => { msgs.scrollTop = msgs.scrollHeight; };
 msgs.addEventListener('scroll', () => { noFim = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80; }, { passive: true });
 
 let verPedido = false;
+// Rodapé recolhido: ficam só a situação da conversa e a caixa de texto. Vale para todas as conversas deste aparelho.
+let recolhido = false;
+try { recolhido = localStorage.getItem('recolhido') === 'sim'; } catch {}
 /** Pedido esperando a equipe: mostra como ele está na comanda, não como o bot anotou. */
 const conferindo = c => viva(c) && c.estado === 'conferir' && !c.enviando;
 const naComanda = c => conferindo(c) ? c.comanda : null;
@@ -275,7 +278,10 @@ function desenharPedido(c) {
   const linha = (nome, valor, classe = '') => { const e = el('p', 'item ' + classe, el('span', '', nome), el('i')); e.dataset.valor = brl(valor); return e; };
   b.replaceChildren(el('span', cor, frase), ...(tem ? [el('span', 'neutro', `Pedido ${brl(total(c))}`), el('i', '', '❯')] : []));
   b.disabled = !tem; b.setAttribute('aria-expanded', String(tem && verPedido));
-  $('#motivo').hidden = !(c.estado === 'atendente' && c.motivo && c.motivo !== 'Um atendente assumiu a conversa.'); $('#motivo').textContent = c.motivo ?? '';
+  const motivo = c.estado === 'atendente' && !!c.motivo && c.motivo !== 'Um atendente assumiu a conversa.', m = $('#minimizar');
+  $('#motivo').hidden = !motivo || recolhido; $('#motivo').textContent = c.motivo ?? '';
+  m.hidden = !motivo && !aAndar(c).length;
+  m.setAttribute('aria-expanded', String(!recolhido)); m.setAttribute('aria-label', recolhido ? 'Mostrar o motivo e os avisos do pedido' : 'Minimizar o motivo e os avisos do pedido');
   $('#pedido').hidden = !tem || !verPedido;
   desenharDecisao(c); desenharAndar(c);
   if (!tem) return;
@@ -304,8 +310,10 @@ function desenharDecisao(c) {
   $('#decidir').dataset.versao = k.versao; // a que está na tela
 }
 /** Um botão por pedido na cozinha: retirada fica pronta, entrega sai. É o que avisa o cliente. */
+const aAndar = c => viva(c) ? (c.andamento ?? []).filter(p => p.falta) : [];
 function desenharAndar(c) {
-  const lista = viva(c) ? (c.andamento ?? []).filter(p => p.falta) : [], retira = p => p.tipo === 'retirada';
+  // Um aviso que falhou aparece mesmo recolhido.
+  const lista = aAndar(c).filter(p => !recolhido || p.erro), retira = p => p.tipo === 'retirada';
   $('#andar').hidden = !lista.length;
   $('#andar').replaceChildren(...lista.flatMap(p => {
     const n = p.numero ? ` nº ${p.numero}` : '', b = el('button', '', p.indo ? 'Avisando…' : `Avisar que o pedido${n} ${retira(p) ? 'está pronto' : 'saiu'}`);
@@ -316,6 +324,16 @@ function desenharAndar(c) {
   }));
 }
 $('#estado').addEventListener('click', () => { verPedido = !verPedido; const c = atual(aberta), fim = noFim; if (c) desenharPedido(c); if (fim) descer(); });
+
+$('#minimizar').addEventListener('click', () => {
+  const c = atual(aberta), fim = noFim;
+  recolhido = !recolhido;
+  try { localStorage.setItem('recolhido', recolhido ? 'sim' : ''); } catch {}
+  if (!c) return;
+  if (recolhido && !conferindo(c)) verPedido = false;
+  desenharPedido(c);
+  if (fim) descer();
+});
 
 let marca = '', conferia = false;
 function desenharConversa() {

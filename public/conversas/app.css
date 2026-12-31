@@ -164,7 +164,11 @@ header > :first-child { flex: 1; }
 #pedido .total { font-weight: 800; color: var(--queijo); }
 #pedido .entrega { margin-top: 10px; color: var(--fraco); font-size: 14px; }
 #motivo { padding: 10px 16px; color: var(--tomate); font-size: 14px; }
-#estado { width: 100%; padding: 0; border: 0; background: none; line-height: 44px; text-align: left; }
+#faixa { display: flex; }
+#minimizar { flex: none; width: 48px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--queijo); }
+#minimizar[aria-expanded=false] svg { transform: rotate(180deg); }
+@media (max-width: 480px) { #minimizar:not([hidden]) { width: 44px; } #faixa:has(#minimizar:not([hidden])) #estado i { display: none; } }
+#estado { flex: 1; min-width: 0; overflow: hidden; padding: 0; border: 0; background: none; line-height: 44px; text-align: left; }
 #estado:disabled { cursor: default; }
 #estado:focus-visible { outline-offset: -2px; }
 #estado i { margin: 0 18px 0 auto; font-size: 15px; font-style: normal; color: var(--queijo); transform: rotate(-90deg); }
