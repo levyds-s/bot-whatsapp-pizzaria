@@ -18,6 +18,7 @@ const FOTO = { pizzas: 5, paes: 2, pasteis: 3, sanduiches: 6, bebidas: 4 };
 const CHAMAR = 'Vou chamar uma pessoa da equipe para ver isso com você, tá certo? É só um pouquinho.';
 const SEM_LOJA = 'Seu pedido está montado, mas a loja ainda não me respondeu.\n\nAssim que ela receber, eu te aviso por aqui, viu?';
 const SEM_PEDIDO = 'Desculpa, não consegui passar seu pedido para a loja, então ele *não foi feito*.\n\nSe ainda quiser, me chama de novo daqui a pouco.';
+const LEMBRETE = 'Oi! Seu pedido está guardado, só falta o comprovante do Pix para ele ir para o preparo.\n\nSe já pagou, é só mandar por aqui, viu?';
 const RECUSADO = 'A equipe não conseguiu aceitar seu pedido agora.\n\nUma pessoa vai falar com você por aqui.';
 // O app da comanda exige uma forma de pagamento. Quem paga na retirada vai como dinheiro (sem taxa), com o aviso na observação.
 const paraComanda = p => p.tipo !== 'retirada' || p.pagamento === 'pix' ? p : { ...p, ...(!p.pagamento && { pagamento: 'dinheiro', trocoPara: null }), obs: ['PAGA NA RETIRADA' + (p.pagamento ? '' : ', forma a combinar'), p.obs].filter(Boolean).join('. ') };
@@ -34,12 +35,25 @@ const AVISO_VELHO = 30 * 60_000; // a loja ficou sem internet: tarde demais para
 export class Conversa extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.teste = env.MODO_TESTE === 'sim';
     this.juntar = Number(env.JUNTAR_MS) || 2500;  // espera o cliente terminar de mandar em pedaços
     // A IA local começa a pensar já nessa pausa; a resposta só sai no fim dela. Com o Claude não, porque a pergunta descartada seria paga.
     this.cedo = env.IA_KEY && env.PENSAR_CEDO === 'sim' ? Number(env.CEDO_MS) || 400 : 0;
     this.avisar = Number(env.AVISAR_MS) || 60_000; // a loja não respondeu: avisa o cliente
+    this.lembrar = Number(env.LEMBRAR_MS) || 10 * 60_000; // Pix sem comprovante: um lembrete só
     ctx.blockConcurrencyWhile(async () => { this.s = (await ctx.storage.get('s')) ?? null; });
+  }
+
+  /** Com NUMEROS_TESTE, o modo de teste vale só para eles: o cliente de verdade nunca lê "[teste]" nem usa #nova. */
+  #ehTeste(numeroId) {
+    const so = String(this.env.NUMEROS_TESTE ?? '').split(',').map(x => x.trim()).filter(Boolean);
+    return this.env.MODO_TESTE === 'sim' && (!so.length || so.includes(numeroId));
+  }
+  get teste() { return this.#ehTeste(this.s?.numeroId); }
+  #casa() {
+    const s = this.s, cfg = casa(this.env, s?.cadastro, this.app, new Date(), this.teste);
+    // Quem começou o pedido antes das 22h termina de pedir.
+    if (!cfg.horario && cfg.hora >= '22:00' && cfg.hora < '22:30' && s?.c.pedido.itens.length && s.c.estado === 'bot') cfg.hora = '21:59';
+    return cfg;
   }
 
   #nova(base) {
@@ -77,7 +91,7 @@ export class Conversa extends DurableObject {
     return this.env.HISTORICO.getByName('loja').guardar(v);
   }
   #copia() {
-    const s = this.s, c = s.c, v = Bot.validar(c.pedido, casa(this.env, s.cadastro, this.app));
+    const s = this.s, c = s.c, v = Bot.validar(c.pedido, this.#casa());
     return {
       nome: s.nome, hid: s.hid, inicio: c.msgs[0]?.hora ?? s.ultima, n: s.n, fone: s.fone, ultima: s.ultima, estado: c.estado, motivo: c.motivo, resumo: c.resumo, cadastro: s.cadastro,
       pedidoId: s.enviado ? s.pedidoId : '', enviando: !!s.retida, digitando: !!s.prazos.responder || !!this.pensando,
@@ -107,7 +121,7 @@ export class Conversa extends DurableObject {
   /** A mudança não passou: vale o pedido que a equipe já tinha confirmado. */
   #semMudanca(porque) {
     Bot.voltarAoConfirmado(this.s.c); this.s.fechado = 'confirmado';
-    this.#dizer(Bot.naoMudou(this.s.c, casa(this.env, this.s.cadastro, this.app), porque));
+    this.#dizer(Bot.naoMudou(this.s.c, this.#casa(), porque));
   }
   #largarPedido() { if (this.s?.enviado) this.ctx.waitUntil(this.env.FILA.getByName('loja').esquecer(this.s.pedidoId).catch(() => {})); }
 
@@ -117,7 +131,7 @@ export class Conversa extends DurableObject {
     const agora = Date.now(), base = { nome, numeroId, fone, origem };
     if (this.s?.vistos.includes(m.id)) return; // a Meta às vezes repete
     const lida = lerMensagem(m);
-    const comando = this.teste ? lida?.texto?.trim().toLowerCase() : '';
+    const comando = this.#ehTeste(numeroId) ? lida?.texto?.trim().toLowerCase() : '';
     const falso = comando === '#pedido', recomeca = comando === '#nova' || falso;
     if (!this.s || recomeca || agora - this.s.ultima > NOVA_APOS) {
       // Sem esperar: outra mensagem poderia entrar no meio da troca.
@@ -145,7 +159,7 @@ export class Conversa extends DurableObject {
         // Se o bot já estava pensando, a resposta antiga é descartada e ele lê tudo de novo.
         s.vez++; s.falhas = 0;
         this.abortar?.abort();
-        const completa = Bot.completa(s.c, casa(this.env, s.cadastro, this.app));
+        const completa = Bot.completa(s.c, this.#casa());
         s.prazos.responder = s.soltar = agora + (completa ? Math.min(1000, this.juntar) : this.juntar);
         s.cedo = !!this.cedo && !completa;
         if (s.cedo && !s.semCadastro) s.prazos.responder = Math.min(s.soltar, agora + this.cedo);
@@ -310,6 +324,7 @@ export class Conversa extends DurableObject {
       if (status === 200) {
         this.#mandar(...falas);
         this.#verComanda(corpo);
+        if (falas.some(f => f.pix)) s.prazos.comprovante = Date.now() + this.lembrar;
         await this.env.FILA.getByName('loja').acompanhar(s.pedidoId, s.nome);
       } else {
         console.error('A comanda recusou o pedido', status);
@@ -331,7 +346,7 @@ export class Conversa extends DurableObject {
       if (s.c.estado === 'conferir' && corpo.estado === 'confirmado') {
         const numero = corpo.numero ?? s.comanda?.numero, mudou = !!s.c.altera;
         Object.assign(s.c, { estado: 'cozinha', confirmado: Date.now(), numero });
-        if (mudou) this.#mandar(...Bot.mudancaAceita(s.c, casa(this.env, s.cadastro, this.app)).map(m => ({ texto: m.texto, ...(m.pix && { pix: { ...m.pix, ref: crypto.randomUUID() } }) })));
+        if (mudou) this.#mandar(...Bot.mudancaAceita(s.c, this.#casa()).map(m => ({ texto: m.texto, ...(m.pix && { pix: { ...m.pix, ref: crypto.randomUUID() } }) })));
         else this.#dizer(CONFIRMADO(s.c.pedido));
       } else if (s.c.estado === 'conferir' && s.c.altera) this.#semMudanca('Não deu mais tempo de mudar.');
       else if (s.c.estado === 'conferir') this.#pessoa('A equipe recusou o pedido na comanda.', RECUSADO);
@@ -403,6 +418,7 @@ export class Conversa extends DurableObject {
         if (p.indo === id) Object.assign(p, { indo: '', erro: voltou ? 'O computador da loja não respondeu. O cliente não foi avisado.' : 'O computador da loja recebeu, mas não respondeu. Espere um pouco antes de tentar de novo.' });
       }
     }
+    if (venceu('comprovante') && this.s.c.estado === 'conferir' && this.s.cobrado && !this.s.retida && !Bot.falouDoPix(this.s.c)) this.#dizer(LEMBRETE);
     if (venceu('avisar') && this.s.retida) this.#dizer(SEM_LOJA);
     if (venceu('desistir') && this.s.retida) {
       if (await this.env.FILA.getByName('loja').cancelar(this.s.tarefa)) { this.s.retida = null; this.s.enviado = ''; this.s.c.mostrada = ''; if (this.s.c.altera) this.#semMudanca('Desculpa, não consegui passar a mudança para a loja.'); else { if (this.s.c.estado === 'conferir') this.s.c.estado = 'bot'; this.#dizer(SEM_PEDIDO); } }
@@ -492,7 +508,7 @@ export class Conversa extends DurableObject {
       return;
     }
 
-    const cfg = casa(this.env, s.cadastro, this.app), copia = structuredClone(s.c);
+    const cfg = this.#casa(), copia = structuredClone(s.c);
     let antes = copia.msgs.length;
     if (s.consulta?.vez === vez && s.consulta.pedidos) copia.situacao = s.consulta.pedidos;
     copia.cobrado = s.cobrado ?? ''; // só a cobrança que já saiu; a que espera a loja não conta

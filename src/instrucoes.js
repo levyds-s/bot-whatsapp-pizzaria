@@ -12,6 +12,9 @@ const REFORCO = `CONFIRA ANTES DE RESPONDER
 - "Antes da pista" é a linha "até a pista" da tabela; "depois da pista" é "após a pista".
 - Cidade ou lugar que não está em BAIRROS: não diga que entrega. Preencha "atendente".
 - Pão recheado sem catupiry: só o misto não leva catupiry. Não ofereça outro sabor.
+- Tamanho ou sabor que o cliente não disse: pergunte, nunca escolha por ele. "Pastel especial de frango" é o Residencial frango. Outro nome que não existe: pergunte qual, citando os 2 ou 3 itens desse sabor, e só ponha em "itens" depois.
+- Refrigerante: cada marca só existe nos tamanhos do CARDÁPIO. Não junte marca e tamanho que não estão lá.
+- Nunca diga que o pedido "deve chegar em breve" nem que está perto: você não sabe.
 - Você só pode dizer que vai chamar alguém se preencher "atendente".`;
 
 // Resposta curta: menos texto para o modelo escrever, sem deixar campo de fora.

@@ -320,6 +320,19 @@ const testes = {
     t.respostas.push(R({ resposta: 'Oi', pedido: pedido({ itens: [] }) })); await t.meta('#pedido'); await ate(() => t.disse('Oi'), 'resposta');
     assert(!(await t.pc()).some(x => x.metodo === 'POST'));
   }],
+  'número de clientes: sem avisos de teste, sem #nova e no horário da casa': [{ NUMEROS: NUM + ',222', NUMEROS_TESTE: NUM }, async t => {
+    const nada = () => R({ resposta: 'Oi', atendente: 'pediu alguém', pedido: pedido({ itens: [] }) });
+    t.respostas.push(nada(), nada()); await t.meta('#nova', { numero: '222' }); await ate(() => t.disse('Oi'), 'resposta'); await espera(400);
+    assert(!t.saiu.some(m => m.text?.body.includes('[teste]'))); assert(!t.claude[0].system[1].text.includes('sexta-feira, 20:00'));
+    await t.meta('#nova'); await ate(() => t.disse('[teste] Conversa nova'), 'número de teste');
+  }],
+  'Pix sem comprovante: um lembrete só, e nenhum para quem mandou': [{ CHAVE_PIX: 'a@b.co', LEMBRAR_MS: '1500' }, async t => {
+    const recebe = async () => { await fechar(t); const p = await t.pega('/bot/pedido'); await t.pc([{ id: p.id, status: 200, corpo: { estado: 'conferir', numero: 7 } }]); await ate(() => t.disse('pedido anotado'), 'anotado'); };
+    const lembretes = () => t.saiu.filter(m => m.text?.body.includes('só falta o comprovante')).length;
+    await recebe(); await ate(() => lembretes(), 'lembrete', 5000); await espera(2000); assert.equal(lembretes(), 1);
+    t.saiu.length = 0; await t.meta('#nova'); await recebe(); await t.meta({ type: 'image', image: { id: 'f', mime_type: 'image/jpeg' } });
+    await ate(() => t.disse('confere o comprovante'), 'recebi'); await espera(2200); assert.equal(lembretes(), 0);
+  }],
   'IA local: só com a chave, responde pelo computador e não usa o Claude': [{ IA_KEY: 'i' }, async t => {
     const ligar = chave => t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer ' + chave } });
     assert.equal((await ligar('x')).status, 401);
