@@ -365,7 +365,7 @@ globalThis.Bot = (() => {
       // "Ah, vai buscar sim?": repete o que o cliente acabou de dizer.
       if (f.includes('?') && p.tipo === 'retirada' && p.cliente && /\b(?:buscar|retirar|pegar)\b/.test(n) && !/\b(?:hor\w*|quando|nome|pag\w*|minutos)\b/.test(n)) return true;
       if (p.endereco && f.includes('?') && /\b(?:qual|me (?:passa|diz|fala|manda|informa)|preciso|falta)\b.*\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra|nosso|nossa)\b/.test(n)) return true;
-      if (p.tipo === 'entrega' && /\b(?:falta|qual|preciso|me (?:diz|fala|passa|informa))\b.*\b(?:seu|teu|o) nome\b/.test(n) && !/\b(?:rua|bairro|endereco)\b/.test(n)) return true; // na entrega não precisa
+      if (p.tipo === 'entrega' && /\b(?:falta|qual|preciso|me (?:diz|fala|passa|informa))\b.*\b(?:seu|teu|o) nome\b/.test(n) && (p.endereco && p.bairro || !/\b(?:rua|bairro|endereco)\b/.test(n))) return true; // na entrega não precisa
       if (p.endereco && !f.includes('?') && /\bfalta\w*\b.*\bendereco\b/.test(n) && !/\b(?:bairro|numero)\b/.test(n)) return true;
       if (!f.includes('?') && /\bja (?:vou )?(?:deix\w*|separ\w*|reserv\w*)\b.*\b(?:separad\w*|pront\w*|reservad\w*|pedido)\b/.test(n)) return true; // ninguém separou nada ainda
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.

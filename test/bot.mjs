@@ -331,6 +331,7 @@ await t('uma pergunta por vez, sem repetir nem prometer',async()=>{
   c=nova();x=await v2(c,'x-egg, rua 9 120, troco pra 50',{resposta:'Anotei! É no Pix?',pedido:X({pagamento:null,trocoPara:50})});assert.equal(c.pedido.pagamento,'dinheiro');assert(!x.includes('Pix'),x);
   c=nova();x=await v2(c,'x-egg, rua 9 120',{resposta:'Confere na comanda abaixo:\n\n[[COMANDA]]\n\nQual o seu endereço e o nome da rua?',pedido:X()});assert(!/abaixo|endereço/.test(x)&&x.endsWith('mais alguma coisa?'),x);
   c=nova();c.msgs.push({de:'bot',texto:'Me manda seu pedido, o endereço e como prefere pagar.'});x=await v2(c,'um x-egg',{resposta:'Anotei! Qual o endereço? Vai pagar no Pix ou cartão?',pedido:X({...vz,itens:[{nome:'X-Egg',qtd:1}]})});assert(x.includes('Qual o endereço?')&&!x.includes('Pix'),x);
+  c=nova();x=await v2(c,'x-egg, rua 9 120, pix',{resposta:'X-Egg anotado!\nComo vai ser a entrega, me passa o seu nome e o bairro, por favor.',pedido:X()});assert(!x.includes('nome')&&x.includes('mais alguma coisa?'),x);
   c=nova();x=await v2(c,'um x-egg, tem? rua 9 120 pix',{resposta:'Tem sim![[CARDAPIO:sanduiches]]',pedido:X()});assert(!x.includes('foto'),x)});
 await t('"tá perto?" procura a situação, e o comprovante tem resposta certa',async()=>{
   for(const f of ['Tá perto?','Já está perto','fiz o pedido às 20:00'])assert(Bot.querSituacao({...conv(f),estado:'cozinha',confirmado:Date.now(),pedido:X()}),f);
