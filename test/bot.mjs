@@ -419,5 +419,14 @@ await t('sugestão só entra depois do sim; pastel de frango é o médio; frases
   x=(await ver(nova(),'boa noite, um x-egg, rua 9 120, pix',{resposta:'Boa noite! Com certeza! X-Egg anotado, viu? Já está quase pronto.',pedido:{...pg,itens:[I('X-Egg')]}},cfg)).x;assert(x.startsWith('Boa noite!')&&!/quase/.test(x),x);
   c=nova();await ver(c,'2 bauru, rua 9 120, pix',{pedido:{...pg,itens:[I('Bauru',{qtd:2})]}});x=(await ver(c,'demora quanto?',{resposta:'Até 60 minutos. Como você já confirmou o pedido, me manda o comprovante.',pedido:{}})).x;assert(x.startsWith('Até 60 minutos.')&&!/comprovante/.test(x),x);
   c=nova();await ver(c,'2 bauru, rua 9 120 quadra i, pix',{pedido:{...pg,obs:'quadra I',itens:[I('Bauru',{qtd:2})]}});assert.equal(c.pedido.obs,'');assert.equal(c.pedido.endereco,'Rua 9, 120, quadra I')});
+await t('x-tudo não existe, promessa sem confirmação e observação que confunde',async()=>{
+  const cfg={resumoNoFim:true},pg={tipo:'entrega',endereco:'Rua 9, 120',bairro:casaR,pagamento:'pix'};
+  let c=nova(),x=(await ver(c,'um misto simples e um x-tudo, rua 9 120, pix',{resposta:'Anotei o Misto e o Exagerado!',pedido:{...pg,itens:[I('Misto simples'),I('Exagerado')]}},cfg)).x;assert(x.startsWith('Anotei 1 Misto simples.')&&x.includes('X-tudo não temos')&&x.endsWith('Pode ser ele?'),x);assert.equal(c.pedido.itens.length,1);
+  await ver(c,'pode ser',{resposta:'Anotei o Exagerado!',pedido:{itens:[I('Misto simples'),I('Exagerado')]}},cfg);assert.equal(c.pedido.itens.length,2);
+  for(const [f,n] of [['um x-burg','X-Burguer'],['um x-eg','X-Egg'],['x-calabresa','X-Misto de calabresa'],['um xis burguer','X-Burguer']]){const d=nova();await ver(d,f+', rua 9 120, pix',{pedido:{...pg,itens:[I(n)]}},cfg);assert.equal(d.pedido.itens.length,1,f)}
+  c=nova();await ver(c,'2 bauru, rua 9 120, pix',{pedido:{...pg,itens:[I('Bauru',{qtd:2})]}});x=(await ver(c,'obrigado',{resposta:'Imagina! Já mandei seu pedido para a cozinha, te aviso assim que sair.',pedido:{}})).x;assert(!/cozinha/.test(x)&&x.includes('Posso confirmar'),x);
+  c=nova();await ver(c,'1 exagerado e 1 bauru, rua 9 120, pix',{pedido:{...pg,itens:[I('Exagerado'),I('Bauru')]}},cfg);await ver(c,'não quero mais o bauru',{pedido:{obs:'tirar Bauru',itens:[I('Exagerado')]}},cfg);assert.equal(c.pedido.obs,'');
+  c=nova();await ver(c,'3 bauru, rua 9 120, 20 no pix e o resto em dinheiro, sem troco',{pedido:{...pg,obs:'Pagar R$ 20,00 no Pix e o restante em dinheiro',itens:[I('Bauru',{qtd:3})]}},cfg);assert.equal(c.pedido.obs,'');assert.equal(c.pedido.divide.length,2);
+  c=nova();await ver(c,'um x-egg',{pedido:{itens:[I('X-Egg')]}},cfg);x=(await ver(c,'mais um igual só que sem ovo',{resposta:'Anotei o X-Egg e o X-Misto sem ovo.',pedido:{itens:[I('X-Egg'),I('X-Misto',{obs:'sem ovo'})]}},cfg)).x;assert(x.startsWith('Anotei 1 X-Egg (sem ovo).')&&!x.includes('X-Misto'),x)});
 }
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');
