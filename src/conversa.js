@@ -55,7 +55,7 @@ export class Conversa extends DurableObject {
   #casa() {
     const s = this.s, cfg = casa(this.env, s?.cadastro, this.app, new Date(), this.teste);
     // Quem começou o pedido antes das 22h termina de pedir.
-    if (!cfg.horario && cfg.hora >= '22:00' && cfg.hora < '22:30' && s?.c.pedido.itens.length && ['bot', 'conferir'].includes(s.c.estado)) cfg.hora = '21:59';
+    if (!cfg.fechadoHoje && !cfg.horario && cfg.hora >= '22:00' && cfg.hora < '22:30' && s?.c.pedido.itens.length && ['bot', 'conferir'].includes(s.c.estado)) cfg.hora = '21:59';
     return cfg;
   }
 
@@ -535,10 +535,11 @@ export class Conversa extends DurableObject {
 
     const cfg = this.#casa(), copia = structuredClone(s.c);
     // Fora do horário, com o computador da loja desligado: ninguém viria. Diz quando abre e continua com o bot.
-    if (local && s.c.estado === 'bot' && !cfg.horario && Bot.fechado(cfg) && !(await this.env.IA.getByName('loja').ligada())) {
+    // No dia em que a pizzaria não abre, a primeira resposta é sempre essa; depois dela, a IA tira dúvidas.
+    if (local && s.c.estado === 'bot' && Bot.fechado(cfg)) {
+      const aviso = Bot.avisoFechado(cfg), falta = s.c.msgs.findLast(m => m.de !== 'cliente')?.texto !== aviso, ligada = await this.env.IA.getByName('loja').ligada();
       if (velha()) return;
-      if (s.c.msgs.findLast(m => m.de !== 'cliente')?.texto !== Bot.FECHADO) this.#dizer(Bot.FECHADO);
-      return;
+      if (!ligada || cfg.fechadoHoje && !s.c.msgs.some(m => m.texto === aviso)) { if (falta) this.#dizer(aviso); return; }
     }
     if (velha()) return;
     let antes = copia.msgs.length;

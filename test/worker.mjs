@@ -433,6 +433,13 @@ const testes = {
     await t.meta('quero uma pizza'); await ate(() => t.disse('Agora estamos fechados'), 'fechado'); assert(!t.disse('chamar uma pessoa')); assert.equal((await t.conversa()).estado, 'bot');
     await t.meta('tá bom'); await espera(900); assert.equal(t.saiu.filter(m => m.text?.body.includes('Agora estamos fechados')).length, 1);
   }],
+  'dia sem abrir (FECHADO_EM): avisa e não anota, mesmo com a IA ligada': [{ IA_KEY: 'i', MODO_TESTE: 'nao', FECHADO_EM: '2020-01-01, ' + new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza' }).format(new Date()) }, async t => {
+    const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket; ws.accept(); const vistas = [];
+    ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); vistas.push(p); ws.send(JSON.stringify({ id: p.id, texto: JSON.stringify(R({ clienteConfirmou: true })) })); });
+    const avisos = () => t.saiu.filter(m => m.text?.body.includes('Hoje a pizzaria está fechada')).length;
+    await t.meta('uma calabresa G, rua 9 120, pix'); await ate(() => avisos(), 'fechado'); assert.equal(vistas.length, 0);
+    await t.meta('mas anota aí'); await ate(() => avisos() === 2, 'de novo'); assert(vistas[0].agora.includes('HOJE A PIZZARIA NÃO ABRE')); assert(!(await t.pc()).some(x => x.caminho === '/bot/pedido')); ws.close();
+  }],
   'joinha na comanda vale como sim; em outra mensagem não': async t => {
     const joinha = () => t.meta({ type: 'reaction', reaction: { message_id: 'x', emoji: '👍' } });
     t.respostas.push(R({ resposta: 'Qual tamanho?', pedido: pedido({ itens: [] }) }), R());

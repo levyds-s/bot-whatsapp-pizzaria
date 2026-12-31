@@ -398,8 +398,11 @@ globalThis.Bot = (() => {
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
   // Aberto todos os dias, menos terça, das 18h às 22h.
-  const fechado = cfg => norm(cfg?.dia).startsWith('terca') || (!!cfg?.hora && (cfg.hora < '18:00' || cfg.hora >= '22:00'));
+  // Um dia em FECHADO_EM (feriado) vale mais que o horário escrito no app; o horário do app só a IA entende.
+  const fechado = cfg => !!cfg?.fechadoHoje || !cfg?.horario && (norm(cfg?.dia).startsWith('terca') || (!!cfg?.hora && (cfg.hora < '18:00' || cfg.hora >= '22:00')));
+  const FECHADO_HOJE = 'Hoje a pizzaria está fechada. Nos outros dias a gente abre das 18h às 22h, menos na terça.\n\nMe chama quando a gente abrir que eu anoto seu pedido, viu? 🧡';
   const FECHADO = 'Agora estamos fechados. A gente abre todos os dias, menos terça, das 18h às 22h.\n\nMe chama nesse horário que eu anoto seu pedido, viu? 🧡';
+  const avisoFechado = cfg => cfg.fechadoHoje ? FECHADO_HOJE : FECHADO;
   const CASA = 'Residencial Raquel de Queiroz'; // bairro da pizzaria: a maioria manda só rua e número
   const emFalta = cfg => String(cfg?.falta ?? '').split(/[,;\n]/).map(norm).filter(Boolean).map(t => t.replace(/^(pao|paes|paozinho|paezinhos|paozinhos)( recheados?)?( de)?(?= |$)/, 'pao recheado'));
   // "pãozinho" sozinho tira todos os pães recheados; com o sabor, tira só aquele.
@@ -565,7 +568,7 @@ CHAME O ATENDENTE (campo "atendente" com o motivo) quando:
 Nesses casos, avise com gentileza que vai chamar uma pessoa. Não prometa prazo.
 
 INFORMAÇÕES DA CASA
-- Horário: ${cfg.horario || 'todos os dias, menos terça, das 18h às 22h'}${cfg.hora || cfg.dia ? `. Agora: ${[cfg.dia, cfg.hora].filter(Boolean).join(', ')}. ${cfg.horario ? 'Compare com o horário: fora dele ESTÁ FECHADO, então diga o horário de funcionamento e não anote pedido' : fechado(cfg) ? 'ESTÁ FECHADO. Diga o horário de funcionamento e não anote pedido' : 'Está aberto'}` : ''}
+- Horário: ${cfg.horario || 'todos os dias, menos terça, das 18h às 22h'}${cfg.hora || cfg.dia ? `. Agora: ${[cfg.dia, cfg.hora].filter(Boolean).join(', ')}. ${cfg.fechadoHoje ? 'HOJE A PIZZARIA NÃO ABRE, em nenhum horário. ESTÁ FECHADO: avise e não anote pedido' : cfg.horario ? 'Compare com o horário: fora dele ESTÁ FECHADO, então diga o horário de funcionamento e não anote pedido' : fechado(cfg) ? 'ESTÁ FECHADO. Diga o horário de funcionamento e não anote pedido' : 'Está aberto'}` : ''}
 - Tempo de entrega: ${cfg.tempo || 'até 60 minutos, conforme a demanda'}
 - No Pix, o preparo só começa depois que o comprovante é conferido. O sistema manda a cobrança com o valor depois que o cliente confirma: nunca escreva chave nem código Pix.
 - Não atendemos ligações pelo WhatsApp.
@@ -912,10 +915,10 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       }
     }
     // Fora do horário o pedido fica guardado, mas não fecha, mesmo que a IA aceite.
-    if (!r?.atendente && min === null && c.estado === 'bot' && !cfg.horario && fechado(cfg) && p.itens.length) {
+    if (!r?.atendente && min === null && c.estado === 'bot' && fechado(cfg) && p.itens.length) {
       if (!v.erros.length) c.pedido = p;
       c.mostrada = ''; c.motivo = '';
-      dizer(FECHADO);
+      dizer(avisoFechado(cfg));
       return r;
     }
     if (!r?.atendente && !erros.length && min === null && c.estado === 'bot' && v.mostravel && !perguntou(c) && !c.pediuNumero && semNumero(p, cfg)) {
@@ -1051,5 +1054,5 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   }
   /** Mandou arquivo ou disse que pagou depois da cobrança? */
   const falouDoPix = c => c.msgs.slice(c.msgs.findLastIndex(m => m.tipo === 'pix') + 1).some(m => m.de === 'cliente' && (m.midia || JA_PAGOU.test(norm(m.texto))));
-  return { FECHADO, fechado, falouDoPix, nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix, querSituacao, mudancaAceita, dizPartes, temPix, voltarAoConfirmado, naoMudou };
+  return { FECHADO, FECHADO_HOJE, avisoFechado, fechado, falouDoPix, nova, validar, comanda, regras, responder, completa, brl, PAG, chavePix, codigoPix, mensagemPix, querSituacao, mudancaAceita, dizPartes, temPix, voltarAoConfirmado, naoMudou };
 })();
