@@ -29,6 +29,8 @@ Quando o bot chama uma pessoa, ele para de responder àquela conversa até algu�
 
 `/conversas/` é um app para ler, no celular, tudo o que o bot e os clientes escreveram, e para assumir uma conversa, responder e devolver ao bot, mesmo fora do Wi-Fi e com o computador da loja desligado. No iPhone: abrir no Safari, Compartilhar, "Adicionar à Tela de Início". A página (`public/conversas/`) é pública e não tem dados; `src/painel.js` só entrega as conversas a quem entrou com `CONVERSAS_SENHA`. A entrada vale 30 dias, 10 senhas erradas bloqueiam aquela rede por 15 minutos, e trocar a senha derruba todos os celulares. Mostra também as conversas antigas, sem prazo, com busca.
 
+A lista mostra um dia por vez e abre em hoje; as setas ou a data trocam o dia, que vira às 4h, como na comanda. Aberta a conversa, as de outros dias só aparecem em "Ver conversas anteriores". A busca olha todos os dias. Quem ficou sem resposta ontem aparece como um botão no alto da lista de hoje.
+
 Também confirma ou recusa o pedido (precisa do app da comanda 1.0.21 no computador da loja). A tela mostra o pedido como está na comanda, e o toque vira a tarefa `POST /bot/decisao` com a `versao` vista. Quem decide é a comanda: ela recusa versão velha e não imprime duas vezes. Com o computador desligado, o botão não funciona, e uma confirmação sem resposta vence em 45 segundos, para não imprimir horas depois.
 
 Com o pedido na cozinha, um botão avisa o cliente: "está pronto" na retirada, "saiu" na entrega (precisa da comanda 1.0.24). O toque só muda a situação na comanda, com a tarefa `POST /bot/decisao` e a `acao` `pronto` ou `saiu`; a mensagem ao cliente é o aviso único que ela já pede quando a equipe muda a situação no app dela. A comanda conta cada mudança em `andamento:<pedidoId>`, e o app acompanha. Com o computador desligado, o botão não funciona nem fica para depois.
@@ -38,6 +40,10 @@ Com o app na tela, ele deixa aberto um WebSocket em `/conversas/api/avisos`. Cad
 O app confere a cada 5 minutos, e ao voltar para a tela, se há versão nova no servidor, e recarrega sozinho quando ninguém está escrevendo nem ouvindo um áudio. "Devolver ao bot" só aparece com uma pessoa atendendo, e avisa quando a IA local está desligada.
 
 No rodapé da conversa, a seta com um traço recolhe o motivo da chamada e os avisos do pedido, para sobrar espaço para as mensagens. A escolha vale para o aparelho. Pedido a conferir e aviso que falhou aparecem sempre.
+
+O sino no alto da lista ativa as notificações naquele aparelho (Web Push, `src/push.js`, sem serviço de fora). Toca quando um pedido chega para conferir e quando um cliente espera uma pessoa, e lembra depois de 5, 15, 30 e 60 minutos se ninguém responder. "Ok" e "obrigado" depois da resposta não tocam. O aviso não leva nome, telefone nem mensagem visíveis, porque aparece na tela bloqueada. No iPhone e no iPad só funciona pela Tela de Início (sistema 16.4 ou mais novo); no Android e no Windows, pelo navegador; o APK ainda não recebe. As chaves são criadas sozinhas e ficam no objeto `Fila`. Trocar `CONVERSAS_SENHA` desliga os avisos dos aparelhos antigos.
+
+"Acabou hoje" marca, pelo cardápio, o que o bot não pode vender. Vale na hora e vira a tarefa `POST /bot/falta` (comanda 1.0.26), que guarda no mesmo campo "Acabou hoje" das informações da casa. Com uma comanda mais antiga, vale só para o bot, até alguém mudar o campo por lá ou o dia virar (4h).
 
 ### No Android
 

@@ -10,6 +10,7 @@ let proxima = 0, carregou = 0, busca = { q: '', lista: [], proxima: 0 };
 let loja = true; // o computador da loja está ligado?
 let desde = 0, relogio = 0, buscando = false, deNovo = false, chegou = 0, dentro = false, aberta = '', mostrada = '';
 
+let acabou = null; // o que acabou hoje, como está na comanda. null: ainda não se sabe
 let lidas = {};
 try { lidas = JSON.parse(localStorage.getItem('lidas')) || {}; } catch {}
 
@@ -25,12 +26,28 @@ function quando(ms) {
   if (d.toDateString() === ontem.toDateString()) return 'ontem ' + hora(ms);
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', ...(d.getFullYear() !== hoje.getFullYear() && { year: '2-digit' }) });
 }
+// O dia da pizzaria vira às 4h, como na comanda.
+const VIRA = 4;
+const diaDe = ms => { const d = new Date(ms - VIRA * 3600_000); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(x => String(x).padStart(2, '0')).join('-'); };
+const comeco = (d, mais = 0) => { const [a, m, x] = d.split('-').map(Number); return new Date(a, m - 1, x + mais, VIRA).getTime(); };
+const vizinho = (d, mais) => diaDe(comeco(d, mais));
+let diaVisto = ''; // vazio: hoje. Outro dia: 'AAAA-MM-DD', com as conversas dele em doDia
+const doDia = new Map();
+let diaPronto = '', diaFalhou = false;
+function nomeDoDia(d) {
+  if (d === diaDe(Date.now())) return 'Hoje';
+  if (d === vizinho(diaDe(Date.now()), -1)) return 'Ontem';
+  return new Date(comeco(d)).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', ...(d.slice(0, 4) !== diaDe(Date.now()).slice(0, 4) && { year: 'numeric' }) });
+}
 const nome = c => c.pedido?.cliente?.trim() || telefone(c.fone);
 const ultima = c => c.msgs.at(-1)?.hora ?? c.ultima;
 const inicio = c => c.inicio ?? c.msgs[0]?.hora ?? c.ultima;
 /** O que mostrar de um cliente: a conversa de agora ou, sem ela, a última encerrada. */
 const temAlgo = c => c.msgs.length > 0 || c.estado !== 'bot';
-const atual = n => { const c = conversas.get(n); return c && temAlgo(c) ? c : antigas.get(n) ?? c; };
+const atual = n => {
+  if (diaVisto) { const v = doDia.get(n), c = conversas.get(n); return c && v?.hid === c.hid ? c : v; }
+  const c = conversas.get(n); return c && temAlgo(c) ? c : antigas.get(n) ?? c;
+};
 const viva = c => conversas.get(c.nome) === c;
 const espera = c => ['atendente', 'recusado'].includes(c.estado) && c.msgs.at(-1)?.de !== 'atendente';
 const PASSO = { pronto: ['Pronto', 'verde'], saiuEntrega: ['Saiu para entrega', 'verde'], finalizado: ['Finalizado', 'neutro'], cancelado: ['Cancelado na comanda', 'vermelho'] };
@@ -81,14 +98,17 @@ async function buscar() {
       if (r.tudo) conversas.clear();
       for (const c of r.lista) c.apagada ? conversas.delete(c.nome) : conversas.set(c.nome, c);
       mais = r.lista.length > 0 && r.ate !== desde; // muita coisa vem em partes
-      desde = r.ate; loja = r.loja !== false;
+      desde = r.ate; loja = r.loja !== false; acabou = r.acabou ?? null;
     }
     for (const v of velhas) if (v.hid && v.msgs.length && conversas.get(v.nome)?.hid !== v.hid) arquivar(v);
     chegou = Date.now();
     dentro = true;
     $('#entrar').hidden = true; $('#app').hidden = false;
     avisar('');
+    if (diaVisto) carregarDia(); // se falhou antes
     desenhar();
+    if (irDepois) irConversa(irDepois);
+    if (!conferiuAvisos) conferirAvisos();
     if (chegou - carregou > 10 * 60_000) carregarAntigas();
   } catch (e) {
     if (e.status === 401 || e.status === 503) return pedirSenha(e.status === 503 ? e.message : '');
@@ -129,7 +149,7 @@ async function carregarAntigas(mais = false) {
 async function carregarAnteriores(n, ate = 0) {
   const a = anteriores.get(n) ?? { lista: [], mais: true, carregando: false }, c = atual(n);
   if (a.carregando || !a.mais || !c) return;
-  anteriores.set(n, a); a.carregando = true; a.falhou = false;
+  anteriores.set(n, a); if (ate) a.mostrar = true; a.carregando = true; a.falhou = false;
   try {
     const r = await (await api(`anteriores?conversa=${encodeURIComponent(n)}&antes=${a.lista.length ? inicio(a.lista[0]) : inicio(c)}&ate=${ate}`)).json();
     if (anteriores.get(n) !== a) return; // apagada ou saiu enquanto carregava
@@ -141,24 +161,27 @@ async function carregarAnteriores(n, ate = 0) {
 
 function pedirSenha(erro) {
   clearTimeout(relogio); desligar();
-  for (const m of [conversas, antigas, anteriores]) m.clear();
+  for (const m of [conversas, antigas, anteriores, doDia]) m.clear();
+  diaVisto = diaPronto = '';
   desde = chegou = carregou = proxima = 0; busca = { q: '', lista: [], proxima: 0 }; dentro = false; mostrada = marca = '';
   tocando?.pause();
-  if ($('#confirmar').open) $('#confirmar').close();
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
+  acabou = null; conferiuAvisos = false;
   $('#lista').replaceChildren(); $('#msgs').replaceChildren(); $('#pedido').replaceChildren(); $('#titulo').textContent = $('#fone').textContent = $('#motivo').textContent = '';
   $('#app').hidden = true; $('#entrar').hidden = false;
   $('#erro').textContent = erro;
 }
 
 // ---- Tela ----
-function desenhar() { desenharLista(); desenharConversa(); }
+function desenhar() { desenharLista(); desenharConversa(); desenharAcabou(); }
 
 function desenharLista() {
   const q = simples($('#busca').value.trim()), numeros = q.replace(/\D/g, '');
   const texto = c => simples([nome(c), c.cadastro, c.pedido?.endereco, ...c.msgs.map(m => m.texto)].join('\n'));
-  const nomes = [...new Set([...conversas.keys(), ...antigas.keys()])], doServidor = new Set(busca.q === q ? busca.lista.map(c => c.nome) : []);
-  // Depois da primeira página, o que a busca trouxe de mais velho só aparece na ordem certa com as páginas do meio.
-  const naPagina = c => viva(c) || !proxima || ultima(c) >= proxima || c.nome === aberta;
+  const nomes = diaVisto ? [...doDia.keys()] : [...new Set([...conversas.keys(), ...antigas.keys()])], doServidor = new Set(busca.q === q ? busca.lista.map(c => c.nome) : []);
+  // Sem busca, só o dia escolhido. A busca olha todos os dias.
+  const hoje = comeco(diaDe(Date.now()));
+  const naPagina = c => diaVisto || ultima(c) >= hoje || c.nome === aberta;
   const achadas = nomes.map(atual).filter(c => temAlgo(c) || c.nome === aberta)
     .filter(c => !q ? naPagina(c) : doServidor.has(c.nome) || texto(c).includes(q) || (numeros.length > 3 && !/[a-z]/.test(q) && c.fone.includes(numeros))).sort((a, b) => ultima(b) - ultima(a));
   $('#lista').replaceChildren(...achadas.map(c => {
@@ -173,12 +196,20 @@ function desenharLista() {
     if (c.nome === aberta) b.setAttribute('aria-current', 'true');
     return el('li', '', b);
   }));
-  const todas = [...conversas.values()].filter(temAlgo), pessoas = todas.filter(espera).length, conferir = todas.filter(c => c.estado === 'conferir').length;
-  const total = pessoas || conferir ? `${todas.length}` : `${todas.length} ${todas.length === 1 ? 'conversa' : 'conversas'} em 24 h`;
+  const chama = c => espera(c) || (c.estado === 'conferir' && !c.enviando && !c.decisao), vivas = [...conversas.values()].filter(temAlgo);
+  const todas = diaVisto ? [...doDia.keys()].map(atual) : nomes.map(atual).filter(c => temAlgo(c) && ultima(c) >= hoje);
+  const pessoas = todas.filter(c => viva(c) && espera(c)).length, conferir = todas.filter(c => viva(c) && c.estado === 'conferir').length;
+  const total = pessoas || conferir ? `${todas.length}` : `${todas.length} ${todas.length === 1 ? 'conversa' : 'conversas'}`;
+  // Quem ficou esperando ontem não some em silêncio quando o dia vira.
+  const velhas = vivas.filter(c => chama(c) && ultima(c) < hoje), p = $('#pendentes');
+  p.hidden = !!diaVisto || !!q || !velhas.length;
+  p.textContent = `${velhas.length} de ${nomeDoDia(diaDe(hoje - 1)).toLowerCase()} sem resposta`;
+  $('#dia-nome').textContent = q ? 'Todos os dias' : nomeDoDia(diaVisto || diaDe(Date.now()));
+  $('#dia').max = diaDe(Date.now()); $('#dia').value = diaVisto || diaDe(Date.now()); $('#dia-depois').disabled = !diaVisto;
   $('#contagem').replaceChildren(...[[total, 'neutro'], conferir && [`${conferir} a conferir`, 'amarelo'], pessoas && [`${pessoas} sem resposta`, 'vermelho']].filter(Boolean).map(([t, cor]) => el('span', cor, t)));
   $('#vazia').hidden = achadas.length > 0;
-  $('#vazia').textContent = q ? (busca.q === q ? 'Nenhuma conversa com isso.' : 'Procurando…') : carregou ? 'Nenhuma conversa ainda. Quando um cliente escrever, ela aparece aqui.' : 'Carregando as conversas…';
-  $('#mais').hidden = !(q ? busca.q === q && busca.proxima : proxima);
+  $('#vazia').textContent = q ? (busca.q === q ? 'Nenhuma conversa com isso.' : 'Procurando…') : diaVisto ? (diaFalhou ? 'Sem conexão. Tentando de novo.' : diaPronto === diaVisto ? 'Nenhuma conversa neste dia.' : 'Carregando as conversas…') : carregou ? 'Nenhuma conversa hoje. Quando um cliente escrever, ela aparece aqui.' : 'Carregando as conversas…';
+  $('#mais').hidden = !(q ? busca.q === q && busca.proxima : !diaVisto && proxima >= hoje);
 }
 
 function mensagem(c, m) {
@@ -346,8 +377,8 @@ function desenharConversa() {
     for (const k in lidas) if (Date.now() - lidas[k] > 3 * 86400_000) delete lidas[k];
     try { localStorage.setItem('lidas', JSON.stringify(lidas)); } catch {}
   }
-  const deAgora = conversas.get(aberta), a = anteriores.get(aberta);
-  const agora = [c.nome, c.hid, c.n, c.digitando, viva(c), loja, deAgora?.n, a?.lista.length, a?.mais, a?.falhou].join();
+  const deAgora = diaVisto && !viva(c) ? null : conversas.get(aberta), a = anteriores.get(aberta);
+  const agora = [c.nome, c.hid, c.n, c.digitando, viva(c), loja, deAgora?.n, a?.lista.length, a?.mais, a?.falhou, a?.mostrar, diaVisto].join();
   if (agora === marca) return; // nada mudou: não mexe na rolagem nem no que está selecionado
   marca = agora;
   const f = telefone(c.fone);
@@ -360,14 +391,15 @@ function desenharConversa() {
   const outra = mostrada !== c.nome, novas = [];
   if (outra) { tocando?.pause(); msgs.replaceChildren(); noFim = true; mostrada = c.nome; }
   let ontem = '';
-  if (a?.mais && (a.lista.length || a.falhou)) novas.push(['mais' + a.falhou + a.lista.length, () => {
-    const b = el('button', 'anteriores', a.falhou ? 'Não carregou. Tentar de novo' : 'Ver conversas anteriores');
-    b.type = 'button'; b.onclick = () => carregarAnteriores(c.nome);
+  const antiga = antigas.get(c.nome), acima = (a?.lista ?? []).filter(x => x.hid !== c.hid);
+  if (antiga && antiga !== c && antiga.hid !== c.hid && inicio(antiga) < inicio(c) && !acima.some(x => x.hid === antiga.hid)) acima.push(antiga);
+  const escondidas = !a?.mostrar && acima.length > 0; // as de outros dias só aparecem quando a pessoa pede
+  if (escondidas || (a?.mais && (a.lista.length || a.falhou))) novas.push(['mais' + escondidas + a?.falhou + a?.lista.length, () => {
+    const b = el('button', 'anteriores', !escondidas && a.falhou ? 'Não carregou. Tentar de novo' : 'Ver conversas anteriores');
+    b.type = 'button'; b.onclick = () => { if (!escondidas) return carregarAnteriores(c.nome); noFim = false; anteriores.set(c.nome, Object.assign(a ?? { lista: [], mais: true, carregando: false }, { mostrar: true })); desenharConversa(); };
     return b;
   }]);
-  const antiga = antigas.get(c.nome), acima = (a?.lista ?? []).filter(x => x.hid !== c.hid);
-  if (antiga && antiga !== c && antiga.hid !== c.hid && !acima.some(x => x.hid === antiga.hid)) acima.push(antiga);
-  for (const v of [...acima, c]) v.msgs.forEach((m, i) => {
+  for (const v of [...(escondidas ? [] : acima), c]) v.msgs.forEach((m, i) => {
     if (dia(m.hora) !== ontem) { const d = ontem = dia(m.hora); novas.push(['dia' + d, () => el('p', 'dia', d)]); }
     novas.push([`${v.hid ?? ''}${i}${JSON.stringify(m)}`, () => mensagem(v, m)]);
   });
@@ -411,6 +443,7 @@ function desenharResposta(c, agora) {
   const r = rascunhos.get(c.nome);
   if (r?.id && !ocupado && c.msgs.some(m => m.id === r.id)) { rascunhos.delete(c.nome); campo.value = ''; falhar(''); ajustar(); }
   $('#encerrada').hidden = !!agora;
+  $('#encerrada').textContent = diaVisto && conversas.has(c.nome) ? 'Conversa de outro dia. Para responder, volte para hoje.' : 'Conversa encerrada. Se o cliente escrever de novo, dá para responder por aqui.';
   $('#responder').hidden = !(agora && humano(agora));
   // Com o pedido na cozinha, o bot já está atendendo: não há o que devolver, e escrever assume a conversa.
   const comBot = agora?.estado === 'cozinha';
@@ -478,6 +511,7 @@ $('#entrar').addEventListener('submit', async e => {
   b.disabled = false;
 });
 $('#sair').addEventListener('click', async () => {
+  if (inscricao) try { await desligarAvisos(); } catch { return avisar('Sem conexão. Não deu para sair agora.'); }
   try { await api('sair', {}); } catch { return avisar('Sem conexão. Não deu para sair agora.'); }
   try { localStorage.removeItem('lidas'); } catch {} lidas = {};
   rascunhos.clear(); campo.value = $('#busca').value = ''; ajustar();
@@ -505,8 +539,33 @@ $('#lista').addEventListener('click', e => {
 });
 $('#voltar').addEventListener('click', () => history.back());
 addEventListener('popstate', e => { aberta = e.state?.aberta ?? ''; abrir(); });
+/** Troca o dia da lista. Vazio ou hoje: volta para hoje. */
+async function verDia(d) {
+  const hoje = diaDe(Date.now());
+  diaVisto = d && d < hoje ? d : ''; diaPronto = ''; diaFalhou = false; doDia.clear(); anteriores.clear(); marca = '';
+  $('#busca').value = '';
+  if (aberta) { aberta = ''; history.replaceState({ aberta }, ''); }
+  $('#rolagem').scrollTop = 0; desenhar();
+  await carregarDia();
+}
+async function carregarDia() {
+  const d = diaVisto;
+  if (!d || diaPronto === d) return;
+  try {
+    const r = await (await api(`dia?de=${comeco(d)}&ate=${comeco(d, 1)}`)).json();
+    if (d !== diaVisto) return; // já escolheu outro
+    for (const c of r.lista) if (!apagadas.has(c.hid)) doDia.set(c.nome, c);
+    diaPronto = d; diaFalhou = false;
+  } catch (e) { if (e.status === 401) return pedirSenha('Entre de novo para continuar.'); if (d !== diaVisto) return; diaFalhou = true; }
+  desenhar();
+}
+$('#dia-antes').addEventListener('click', () => verDia(vizinho(diaVisto || diaDe(Date.now()), -1)));
+$('#dia-depois').addEventListener('click', () => verDia(vizinho(diaVisto, 1)));
+$('#dia').addEventListener('click', () => { try { $('#dia').showPicker(); } catch {} });
+$('#dia').addEventListener('change', () => { const d = $('#dia').value; if (/^20\d\d-/.test(d)) verDia(d); });
+$('#pendentes').addEventListener('click', () => verDia(diaDe(comeco(diaDe(Date.now())) - 1)));
 let digitou = 0;
-$('#busca').addEventListener('input', () => { clearTimeout(digitou); desenharLista(); if ($('#busca').value.trim()) digitou = setTimeout(carregarAntigas, 350); });
+$('#busca').addEventListener('input', () => { clearTimeout(digitou); if (diaVisto) { diaVisto = ''; doDia.clear(); anteriores.clear(); if (aberta) { marca = ''; desenharConversa(); } } desenharLista(); if ($('#busca').value.trim()) digitou = setTimeout(carregarAntigas, 350); });
 $('#mais').addEventListener('click', () => carregarAntigas(true));
 // Recusar e apagar pedem confirmação.
 const caixa = $('#confirmar');
@@ -526,7 +585,7 @@ async function apagarTudo() {
   try {
     await api('apagar', { conversa: n });
     for (const c of [conversas.get(n), antigas.get(n), ...(anteriores.get(n)?.lista ?? [])]) if (c?.hid) apagadas.add(c.hid);
-    for (const m of [conversas, antigas, anteriores, rascunhos]) m.delete(n);
+    for (const m of [conversas, antigas, anteriores, rascunhos, doDia]) m.delete(n);
     busca.lista = busca.lista.filter(c => c.nome !== n);
     caixa.close();
     if (aberta === n) history.back(); else desenhar();
@@ -537,13 +596,128 @@ async function apagarTudo() {
   }
   b.disabled = false;
 }
+// ---- Acabou hoje ----
+const partes = t => (t ?? '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+function desenharAcabou() {
+  const b = $('#acabou'), l = partes(acabou);
+  b.hidden = acabou === null; b.classList.toggle('tem', l.length > 0);
+  b.textContent = l.length ? `Acabou hoje: ${l.join(', ')}` : 'Acabou alguma coisa hoje?';
+}
+const folha = $('#falta');
+/** Bacon e Frango são pizza e adicional: o bot distingue pela palavra "adicional". */
+const nomeNaFalta = i => i.categoria === 'Adicionais' ? `${i.nome} adicional` : i.nome;
+$('#acabou').addEventListener('click', async () => {
+  const b = $('#acabou'); b.disabled = true;
+  try {
+    const r = await (await api('acabou')).json(), marcados = new Map(partes(r.falta).map(t => [simples(t), t])), grupos = new Map();
+    const opcoes = r.itens.map(i => ({ valor: nomeNaFalta(i), nome: i.nome, grupo: i.categoria }));
+    const pao = opcoes.findIndex(o => simples(o.nome).startsWith('pao recheado'));
+    if (pao >= 0) opcoes.splice(pao, 0, { valor: 'Pão recheado', nome: 'Pão recheado (todos)', grupo: opcoes[pao].grupo });
+    for (const o of opcoes) {
+      const c = el('input'); c.type = 'checkbox'; c.value = o.valor; c.checked = marcados.delete(simples(o.valor));
+      if (!grupos.has(o.grupo)) grupos.set(o.grupo, el('section', '', el('h3', '', o.grupo)));
+      grupos.get(o.grupo).append(el('label', '', c, o.nome));
+    }
+    $('#falta-itens').replaceChildren(...grupos.values()); $('#falta-busca').value = '';
+    $('#falta-outra').value = [...marcados.values()].join(', '); // o que foi escrito à mão, aqui ou na comanda
+    $('#falta-erro').hidden = true; folha.showModal(); $('#falta-itens').scrollTop = 0;
+  } catch (e) { if (e.status === 401) pedirSenha('Entre de novo para continuar.'); else avisar(e.status ? e.message : 'Sem conexão. Não deu para abrir a lista.'); }
+  b.disabled = false;
+});
+$('#falta-busca').addEventListener('input', () => {
+  const q = simples($('#falta-busca').value.trim());
+  for (const s of folha.querySelectorAll('section')) {
+    for (const l of s.querySelectorAll('label')) l.hidden = !simples(`${l.textContent} ${s.firstChild.textContent}`).includes(q);
+    s.hidden = !s.querySelector('label:not([hidden])');
+  }
+});
+$('#falta-cancelar').addEventListener('click', () => folha.close());
+$('#falta-salvar').addEventListener('click', async () => {
+  const b = $('#falta-salvar'), falta = [...[...folha.querySelectorAll('#falta-itens :checked')].map(c => c.value), ...partes($('#falta-outra').value)].join(', ');
+  b.disabled = true; $('#falta-erro').hidden = true;
+  try { await api('acabou', { falta }); acabou = falta; desenharAcabou(); folha.close(); }
+  catch (e) { if (e.status === 401) pedirSenha('Entre de novo para continuar.'); else { $('#falta-erro').hidden = false; $('#falta-erro').textContent = e.status ? e.message : 'Sem conexão. Tente de novo.'; } }
+  b.disabled = false;
+});
+
+// ---- Avisos no celular ----
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const temAvisos = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const chaveDe = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+let conferiuAvisos = false, inscricao = null, registro = null, chaveAvisos = '';
+function desenharAvisos() {
+  $('#sino').hidden = false; $('#sino').classList.toggle('ligado', !!inscricao);
+  let viu = false; try { viu = !!localStorage.getItem('avisos'); } catch {}
+  $('#chamar').hidden = !!inscricao || viu;
+  const negado = temAvisos && Notification.permission === 'denied';
+  $('#avisos-texto').textContent = inscricao ? 'Ligados. Este aparelho toca quando há pedido para confirmar ou cliente esperando uma pessoa, e lembra de novo depois de 5, 15, 30 e 60 minutos. O nome e a mensagem do cliente não aparecem no aviso.'
+    : window.Aparelho ? 'Este aplicativo ainda não recebe avisos. Abra o Conversas no Chrome deste celular, entre com a senha e ative por lá.'
+    : !temAvisos ? (ios ? 'No iPhone e no iPad, os avisos só chegam pelo app da Tela de Início. No Safari, toque em Compartilhar e em "Adicionar à Tela de Início", abra por lá e ative. Precisa do sistema 16.4 ou mais novo.' : 'Este navegador não recebe avisos. Use o Chrome, o Edge ou o Firefox.')
+    : negado ? 'Os avisos do Conversas estão bloqueados. Abra os Ajustes do aparelho, procure Notificações, libere o Conversas (ou o navegador) e volte aqui.'
+    : 'Este aparelho vai tocar quando houver pedido para confirmar ou cliente esperando uma pessoa. O nome e a mensagem do cliente não aparecem no aviso.';
+  $('#avisos-trocar').hidden = !inscricao && (!temAvisos || negado || !!window.Aparelho);
+  $('#avisos-trocar').textContent = inscricao ? 'Desligar' : 'Ativar'; $('#avisos-trocar').classList.toggle('bom', !inscricao);
+  $('#avisos-testar').hidden = !inscricao;
+}
+/** Ao entrar: prepara tudo antes do toque, porque o iPhone só deixa pedir a permissão na hora do toque. */
+async function conferirAvisos() {
+  conferiuAvisos = true;
+  if (temAvisos && !window.Aparelho) try {
+    registro ??= await navigator.serviceWorker.register('sw.js');
+    chaveAvisos = (await (await api('chave-avisos')).json()).chave;
+    const s = await registro.pushManager.getSubscription();
+    const mesma = s?.options?.applicationServerKey && String(new Uint8Array(s.options.applicationServerKey)) === String(chaveDe(chaveAvisos));
+    if (s && mesma && Notification.permission === 'granted') { await api('ligar-avisos', s.toJSON()); inscricao = s; }
+    else { inscricao = null; if (s) await s.unsubscribe(); }
+  } catch (e) { conferiuAvisos = e.status === 401; } // sem conexão: tenta na próxima busca
+  desenharAvisos();
+}
+async function ativarAvisos() {
+  if (await Notification.requestPermission() !== 'granted') return desenharAvisos();
+  if (!registro || !chaveAvisos) await conferirAvisos();
+  await navigator.serviceWorker.ready;
+  const s = await registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveDe(chaveAvisos) });
+  await api('ligar-avisos', s.toJSON());
+  inscricao = s;
+  await api('testar-avisos', s.toJSON());
+}
+async function desligarAvisos() {
+  await api('desligar-avisos', inscricao.toJSON());
+  await inscricao.unsubscribe().catch(() => {});
+  inscricao = null; desenharAvisos();
+}
+async function tentarAvisos(b, f) {
+  b.disabled = true; $('#avisos-erro').hidden = true;
+  try { await f(); } catch (e) {
+    if (e.status === 401) pedirSenha('Entre de novo para continuar.');
+    else { $('#avisos-erro').hidden = false; $('#avisos-erro').textContent = e.status ? e.message : 'Não deu certo agora. Confira a internet e tente de novo.'; }
+  }
+  b.disabled = false; desenharAvisos();
+}
+function abrirAvisos() { try { localStorage.setItem('avisos', 'visto'); } catch {} $('#avisos-erro').hidden = true; desenharAvisos(); $('#avisos').showModal(); }
+for (const x of ['#sino', '#chamar']) $(x).addEventListener('click', abrirAvisos);
+$('#avisos-fechar').addEventListener('click', () => $('#avisos').close());
+$('#avisos-trocar').addEventListener('click', () => tentarAvisos($('#avisos-trocar'), inscricao ? desligarAvisos : ativarAvisos));
+$('#avisos-testar').addEventListener('click', () => tentarAvisos($('#avisos-testar'), () => api('testar-avisos', inscricao.toJSON())));
+
+// O toque no aviso abre a conversa certa, agora ou assim que ela carregar.
+let irDepois = decodeURIComponent(location.hash.slice(1));
+function irConversa(n) {
+  if (diaVisto && conversas.has(n)) verDia('');
+  if (!atual(n)) { irDepois = dentro ? '' : n; return; }
+  irDepois = '';
+  if (n === aberta) return;
+  history[aberta ? 'replaceState' : 'pushState']({ aberta: n }, '', '/conversas/'); aberta = n; abrir();
+}
+if (temAvisos) navigator.serviceWorker.addEventListener('message', async e => { if (typeof e.data?.abrir !== 'string') return; irDepois = e.data.abrir; if (dentro && (atual(irDepois) || conversas.has(irDepois))) irConversa(irDepois); else buscar(); });
+
 // Versão nova no servidor: carrega sozinha, sem atrapalhar quem está escrevendo, ouvindo ou decidindo.
 let versao = '';
 async function atualizar(voltou) {
   try {
     const nova = (await Promise.all(['app.js', 'app.css', './'].map(async f => { const r = await fetch(f, { method: 'HEAD', cache: 'no-cache' }); return r.ok && r.headers.get('etag') || Promise.reject(); }))).join();
     versao ||= nova;
-    const livre = !ocupado && !caixa.open && !(tocando && !tocando.paused) && !$('#senha').value && ![...rascunhos.values()].some(r => r.texto.trim());
+    const livre = !ocupado && !document.querySelector('dialog[open]') && !(tocando && !tocando.paused) && !$('#senha').value && ![...rascunhos.values()].some(r => r.texto.trim());
     if (nova !== versao && livre && (voltou || !aberta)) location.reload();
   } catch {} // sem conexão: tenta na próxima
 }
@@ -552,5 +726,5 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) atua
 document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(relogio); desligar(); } else if (dentro || $('#entrar').hidden) buscar(); });
 addEventListener('online', () => { if ($('#entrar').hidden) buscar(); });
 
-history.replaceState(null, '');
+history.replaceState(null, '', '/conversas/');
 buscar();

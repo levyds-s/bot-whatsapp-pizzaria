@@ -30,9 +30,18 @@
   <section id="painel-lista" aria-label="Lista de conversas">
     <header>
       <h1>Conversas</h1>
+      <button id="sino" type="button" aria-label="Avisos neste aparelho" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 1.5h-15zM10 21h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button id="sair" type="button">Sair</button>
     </header>
     <p id="contagem" class="barra"></p>
+    <button id="chamar" type="button" hidden>Ativar avisos neste aparelho</button>
+    <div id="dias">
+      <button id="dia-antes" type="button" aria-label="Dia anterior"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <div><span id="dia-nome" aria-hidden="true"></span><input id="dia" type="date" aria-label="Escolher o dia"></div>
+      <button id="dia-depois" type="button" aria-label="Dia seguinte"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <button id="pendentes" type="button" hidden></button>
+    <button id="acabou" type="button" hidden></button>
     <div class="campo"><input id="busca" type="search" placeholder="buscar em todas as conversas" aria-label="Buscar por nome, telefone ou mensagem" autocomplete="off" autocapitalize="none"></div>
     <p class="aviso" role="status" hidden></p>
     <div id="rolagem">
@@ -81,6 +90,22 @@
   <p id="consequencia"></p>
   <p id="recusa" role="alert" hidden></p>
   <div><button id="desistir" type="button">Cancelar</button><button id="fazer" type="button"></button></div>
+</dialog>
+<dialog id="avisos" class="folha" aria-labelledby="avisos-titulo">
+  <h2 id="avisos-titulo">Avisos neste aparelho</h2>
+  <p id="avisos-texto"></p>
+  <p id="avisos-erro" class="erro" role="alert" hidden></p>
+  <div class="botoes"><button id="avisos-fechar" type="button">Fechar</button><button id="avisos-testar" type="button">Mandar um teste</button><button id="avisos-trocar" type="button" class="bom"></button></div>
+</dialog>
+<dialog id="falta" class="folha" aria-labelledby="falta-titulo">
+  <h2 id="falta-titulo">O que acabou hoje?</h2>
+  <p>O bot para de vender o que estiver marcado. Amanhã a lista volta vazia.</p>
+  <div class="campo"><input id="falta-busca" type="search" placeholder="procurar no cardápio" aria-label="Procurar no cardápio" autocomplete="off" autocapitalize="none"></div>
+  <div id="falta-itens"></div>
+  <label for="falta-outra">Outra coisa que acabou</label>
+  <div class="campo"><input id="falta-outra" placeholder="ex.: massa de pizza grande" maxlength="300" autocomplete="off"></div>
+  <p id="falta-erro" class="erro" role="alert" hidden></p>
+  <div class="botoes"><button id="falta-cancelar" type="button">Cancelar</button><button id="falta-salvar" type="button" class="bom">Salvar</button></div>
 </dialog>
 <script src="app.js" type="module"></script>
 </body>
