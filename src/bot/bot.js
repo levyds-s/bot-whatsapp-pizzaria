@@ -191,6 +191,15 @@ globalThis.Bot = (() => {
     return x + y === total && x > 0 && y > 0 ? [{ forma: a.forma, valor: x }, { forma: b.forma, valor: y }] : null;
   }
   const dizPartes = (partes, troco) => partes.map(x => `${brl(x.valor)} ${naForma(x.forma)}${x.forma === 'dinheiro' && troco ? ` (troco para ${brl(troco)})` : ''}`).join(' e ');
+  /** "5 vai ser no pix e 7 no cartão": a IA lia 5 e 7 como quantidade do lanche. */
+  function semValorNaQtd(c, p, texto) {
+    const valores = partesDitas(texto).map(x => x.valor / 100).filter(x => x > 1), soltos = comCentavos(texto).split(' ');
+    if (!valores.length) return p;
+    const era = new Set(c.pedido.itens.map(i => norm(i.nome))), vistos = new Set();
+    const itens = p.itens.map(i => i && !era.has(norm(i.nome)) && valores.includes(i.qtd) && soltos.filter(x => x === String(i.qtd)).length === 1 ? { ...i, qtd: 1, lido: true } : i)
+      .filter(i => { if (!i?.lido) return true; delete i.lido; const k = JSON.stringify({ ...i }); return !vistos.has(k) && vistos.add(k); });
+    return { ...p, itens };
+  }
   /** Atualiza a divisão com o que o cliente acabou de dizer. */
   function comDivisao(c, p, texto) {
     const perguntamos = c.msgs.findLast(m => m.de !== 'cliente')?.texto?.includes(QUANTO_CADA), t = norm(texto), ditas = partesDitas(texto, perguntamos), era = c.pedido.divide;
@@ -353,6 +362,7 @@ globalThis.Bot = (() => {
       if (pago && f.includes('?') && /\b(pix|cartao|credito|debito|dinheiro|pagamento|pagar|troco)\b/.test(n) && !/\b(comprovante|chave)\b/.test(n)) return true;
       // "Ah, vai buscar sim?": repete o que o cliente acabou de dizer.
       if (f.includes('?') && p.tipo === 'retirada' && p.cliente && /\b(?:buscar|retirar|pegar)\b/.test(n) && !/\b(?:hor\w*|quando|nome|pag\w*|minutos)\b/.test(n)) return true;
+      if (p.endereco && f.includes('?') && /\b(?:qual|me (?:passa|diz|fala|manda|informa)|preciso|falta)\b.*\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra|nosso|nossa)\b/.test(n)) return true;
       if (p.endereco && !f.includes('?') && /\bfalta\w*\b.*\bendereco\b/.test(n) && !/\b(?:bairro|numero)\b/.test(n)) return true;
       if (!f.includes('?') && /\bja (?:vou )?(?:deix\w*|separ\w*|reserv\w*)\b.*\b(?:separad\w*|pront\w*|reservad\w*|pedido)\b/.test(n)) return true; // ninguém separou nada ainda
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
@@ -789,7 +799,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (p.tipo === 'entrega' && p.endereco && pagaAi(c) && !/pagar na pizzaria/i.test(p.obs)) p.obs = [p.obs, 'Vai pagar na pizzaria'].filter(Boolean).join('. ');
       // A equipe ofereceu o misto e o cliente disse "pode ser": a IA anotava "sem carne de sol" por conta própria.
       if (SO_SIM.test(novas) && c.msgs.findLast(m => m.de !== 'cliente')?.de === 'atendente' && !/\bsem\b/.test(norm(falasCliente))) p.itens = p.itens.map(i => /^sem\b/.test(norm(i?.obs)) ? { ...i, obs: '' } : i);
-      if (min === null || c.pedido.divide) p = comDivisao(c, p, c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
+      if (min === null || c.pedido.divide) { const fala = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '); p = comDivisao(c, semValorNaQtd(c, p, fala), fala); }
       if (p.tipo === 'retirada' && p.pagamento === 'pix' && !p.divide && pagaLa(c)) p = { ...p, pagamento: null };
       if (c.pedido.pagamento && SO_ACEITA.test(novas)) p = { ...p, pagamento: c.pedido.pagamento, trocoPara: c.pedido.trocoPara, divide: c.pedido.divide };
       semLado = ladoEmDuvida(c, p, cfg); if (semLado) p.bairro = '';
@@ -957,7 +967,9 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       else if (c.perguntado && avancou && !perguntou(c)) c.fim = true; // perguntamos se queria mais, e ele só disse como paga
       if (!c.fim || !v.completo) {
         const quanto = /\b(?:quanto|total|valor|preco|deu)\b/.test(novas);
-        const fora = f => { const n = norm(f); return MAIS.test(n) && f.includes('?') || f.includes('?') && CONFIRMA.test(n) || !quanto && /\btotal\b/.test(n) || v.mostravel && (f.includes('?') ? /\b(?:pagar|pagamento|pix|cartao|dinheiro|troco)\b/.test(n) || /\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra)\b/.test(n)
+        const PEDE_PAGA = /\b(?:pagar|pagamento|pix|cartao|dinheiro)\b/, jaPediu = c.msgs.some(m => m.de === 'bot' && !m.tipo && m.texto?.split(/(?<=[.!?])\s+|\n+/).some(f => /\b(?:como|forma|vai|prefere)\b/.test(norm(f)) && PEDE_PAGA.test(norm(f))));
+        // A forma de pagamento já foi pedida e ainda falta outra coisa: pergunta de novo só no fim.
+        const fora = f => { const n = norm(f); return /\b(?:comanda|resumo|pedido) (?:aqui )?abaixo\b/.test(n) || jaPediu && !v.mostravel && f.includes('?') && PEDE_PAGA.test(n) && !/\b(?:endereco|rua|nome|sabor|tamanho|bairro|troco)\b/.test(n) || MAIS.test(n) && f.includes('?') || f.includes('?') && CONFIRMA.test(n) || !quanto && /\btotal\b/.test(n) || v.mostravel && (f.includes('?') ? /\b(?:pagar|pagamento|pix|cartao|dinheiro|troco)\b/.test(n) || /\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra)\b/.test(n)
           : /\b(?:falta\w*|preciso|me (?:diz|diga|fala|fale|informa|informe|conta))\b.*\b(?:pagar|pagamento|paga|confirm\w*)\b|\b(?:fechar|finalizar) (?:o |a |seu |sua )?(?:pedido|comanda)\b/.test(n)); };
         texto = texto.replace(/\s*\[\[COMANDA\]\]\s*/g, '\n\n').split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !fora(f)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim().replace(/^[^\p{L}\p{N}[]+\n+/u, '');
         if (v.mostravel) {
