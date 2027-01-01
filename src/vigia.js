@@ -1,6 +1,6 @@
 // Avisa o celular quando o computador da loja, a IA ou a comanda param com a pizzaria aberta. Regras puras: quem chama é a Fila.
 const MINUTO = 60_000;
-const DE = '17:45', ATE = '22:00';              // começa antes de abrir, a tempo de ligar o computador
+const DE = '17:15', ATE = '22:00';              // começa antes de abrir, a tempo de ligar o computador
 const CONFIRMA = 1.5 * MINUTO;                  // uma queda rápida não toca
 const LEMBRETES = [0, 5, 15, 30, 60].map(m => m * MINUTO); // desde o primeiro aviso
 export const PULSO = 75_000;                    // a ponte chama a cada 30 s

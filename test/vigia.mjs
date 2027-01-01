@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { emServico, problema, vigiar } from '../src/vigia.js';
 const MIN = 60_000, T = Date.parse('2027-01-01T18:00:00-03:00'), as = h => new Date(`2027-01-${h}:00-03:00`).getTime();
 // 2027-01-01 é sexta; 05 é terça.
-assert.deepEqual(['01T17:44', '01T17:45', '01T21:59', '01T22:00', '05T19:00', '06T19:00'].map(h => emServico(as(h))), [false, true, true, false, false, true]);
+assert.deepEqual(['01T17:14', '01T17:15', '01T21:59', '01T22:00', '05T19:00', '06T19:00'].map(h => emServico(as(h))), [false, true, true, false, false, true]);
 
 const boa = { ligada: true, parada: false, falhas: 0 };
 assert.equal(problema({ comanda: true, ia: boa }), ''); assert.equal(problema({ comanda: false, ia: { ...boa, ligada: false } }), 'pc');
