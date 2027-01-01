@@ -1179,6 +1179,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     c.estado = 'bot';
     // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
     let texto = semFrasesErradas(r.resposta, p).replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:?]+/g, '$1');
+    // "Confirma se está certinho para eu fechar sua [[COMANDA]]?": sem a comanda no meio, a frase fica cortada.
+    texto = texto.replace(/(^|[.!?:…]\s+|\n)([^.!?:…\n]*\s(?:sua|seu|a|o|as|os|uma|um|de|da|do|em|na|no|para|pra|com|e|é))[ \t]*\n*(?=\[\[COMANDA\]\])/gi, '$1');
     // Ainda sem o "sim": "como você já confirmou, me manda o comprovante" confundia.
     if (!c.altera) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(/\bja (?:foi |esta |ta )?confirm\w*\b/.test(norm(f)))).join(' ')).join('\n').trim() || texto;
     // Pastel sem tamanho é o médio, e a IA já anotou assim: não pergunta.

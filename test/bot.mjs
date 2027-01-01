@@ -439,6 +439,9 @@ await t('aceita cartão sempre avisa da taxa, uma vez só',async()=>{
   for(const [f,r,cf] of [['aceita cartão?','Aceitamos! Tem uma taxa de R$ 1,00 da máquina.',cfg],['aceita cartão?','Aceitamos sim!',{}],['aceita pix?','Aceitamos sim!',cfg]]){x=(await vai(f,r,cf)).msgs.at(-1).texto;assert.equal((x.match(/taxa/g)??[]).length,r.includes('taxa')?1:0,x)}
   c=conv('2 bauru');c.estado='cozinha';c.confirmado=Date.now()-3e5;c.pedido=P();c.msgs.push({de:'bot',texto:'Pedido confirmado!'},{de:'cliente',texto:'aceita cartão?'});await responder(c,cfg,fila(R({resposta:'Aceitamos sim!'})));x=c.msgs.at(-1).texto;assert(x.includes('R$ 1,00')&&c.pedido.pagamento==='pix',x);
 });
+await t('frase cortada pela comanda sai inteira',async()=>{
+  for(const [a,b] of [['Beleza, tá certo! Só um detalhe: no cartão tem uma taxa de R$ 1,00 da maquininha.\n\nConfirma se está tudo certinho para eu fechar sua [[COMANDA]]?','da maquininha.\n\n*Seu pedido*'],['Anotei! Dá uma olhada [[COMANDA]] Tudo certo?','Dá uma olhada\n\n*Seu pedido*'],['Ficou assim:\n\n[[COMANDA]]\n\nTudo certo?','Ficou assim:\n\n*Seu pedido*']]){const c=conv('calabresa G, rua A 10, cartão');await responder(c,{cartao:'1,00'},fila(R({pedido:P({pagamento:'cartao'}),resposta:a}),R({pedido:P({pagamento:'cartao'}),resposta:a})));const x=c.msgs.at(-1).texto;assert(x.includes(b)&&!x.includes('fechar sua')&&/Tudo certo\?$/.test(x),x)}
+});
 await t('faixa de preço do suco vem do cardápio',async()=>{
   const diz=async(resposta,cfg={})=>{const c=conv('o que tem de bebida?');await responder(c,cfg,fila(R({pedido:P({endereco:'',bairro:'',pagamento:null,itens:[]}),resposta})));return c.msgs.at(-1).texto};
   assert((await diz('Se preferir suco, temos os de 400ml entre R$ 5,00 e R$ 7,00.')).includes('entre R$ 5,00 e R$ 6,00.'));
