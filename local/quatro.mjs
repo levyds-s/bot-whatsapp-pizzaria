@@ -4,10 +4,10 @@ const bot = c => c.msgs.filter(m => m.de === 'bot' && m.tipo !== 'cardapio').map
 const avenida = c => c.pedido.endereco.startsWith('Avenida, nº 80') && !/n[úu]mero/i.test(tudo(c));
 const antesDoSim = c => !bot(c).slice(0, -1).some(t => /comprovante/i.test(t));
 const split = c => c.pedido.divide?.length === 2 && /já com a taxa de R\$ 1,00 da maquininha/.test(tudo(c));
-const qual = c => /Qual|ou/.test(bot(c)[1] ?? '') && (bot(c)[1] ?? '').includes('?');
+const qual = c => /Qual deles/.test(bot(c)[1] ?? '') && !/endereço/.test(bot(c)[1]);
 export default [
   { n: 1, f: ['2 bauru, avenida 80, pix'], total: 25, ok: avenida },
-  { n: 2, f: ['um x-egg no pix', 'av 80'], total: [null, 13], ok: avenida },
+  { n: 2, f: ['um x-egg no pix', 'av 80'], total: [null, 12], ok: avenida },
   { n: 3, f: ['2 bauru, avenida, casa 80, pix'], total: 25, ok: avenida },
   { n: 4, f: ['2 bauru, rua 9, pix', '120'], total: [null, 25], ok: c => /Rua 9, 120/i.test(c.pedido.endereco) },
   { n: 5, f: ['2 bauru, avenida 80, pix', 'muda pra avenida 95'], total: 25, ok: c => c.pedido.endereco.startsWith('Avenida, nº 95') },

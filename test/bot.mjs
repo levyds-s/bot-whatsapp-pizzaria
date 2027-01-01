@@ -460,15 +460,22 @@ await t('"Avenida 80" é a casa 80 da avenida',async()=>{
 await t('"quero esse" com mais de uma opção pergunta qual',async()=>{
   const vazioP=P({tipo:null,endereco:'',bairro:'',pagamento:null,itens:[]}),vai=async(bot,fala,nome,extra={})=>{const c=conv('tem pastel de calabresa?');c.msgs.push({de:'bot',texto:bot},{de:'cliente',texto:fala});c.pedido={...c.pedido};await responder(c,{},fila(R({pedido:{...vazioP,...extra,itens:[{nome,qtd:1}]},resposta:'Anotei!'})));return c};
   const tres='Temos os residenciais de frango, carne de sol e carne, que levam calabresa. Qual você quer?',nomes='Temos o Residencial frango (R$ 13,00), o Residencial carne de sol e o Residencial carne.';
-  for(const b of [tres,nomes])for(const f of ['quero esse então','pode ser esse','vou querer esse, rua 9 120, pix']){const c=await vai(b,f,'Residencial frango'),x=c.msgs.at(-1).texto;assert(x.includes('Qual deles você quer: *Residencial frango*, *Residencial carne de sol* ou *Residencial carne*?'),x);assert.equal(c.pedido.itens.length,0)}
+  for(const b of [tres,nomes,'Não temos o pastel de calabresa, mas o Residencial frango (R$ 13,00) leva calabresa e bacon, e o Residencial carne de sol (R$ 15,00) também leva, e o Residencial carne também. Qual deles você prefere?'])for(const f of ['quero esse então','pode ser esse','vou querer esse, rua 9 120, pix']){const c=await vai(b,f,'Residencial frango'),x=c.msgs.at(-1).texto;assert(x.includes('Qual deles você quer: *Residencial frango*, *Residencial carne de sol* ou *Residencial carne*?'),x);assert.equal(c.pedido.itens.length,0)}
   const e=await vai(tres,'quero esse, rua 9 120, pix','Residencial frango',{tipo:'entrega',endereco:'Rua 9, 120',pagamento:'pix'});assert.equal(e.pedido.endereco,'Rua 9, 120');
-  for(const [b,f,n] of [['Temos o Residencial frango, que leva frango, carne e calabresa.','quero esse então','Residencial frango'],[tres,'quero esse de frango','Residencial frango'],['A Nordestina leva carne de sol e calabresa.','quero essa','Nordestina']]){const c=await vai(b,f,n);assert(!c.msgs.at(-1).texto.includes('Qual deles'),c.msgs.at(-1).texto)}
+  for(const [b,f,n] of [['Temos o Residencial frango, que leva frango, carne e calabresa.','quero esse então','Residencial frango'],['Temos o Residencial carne de sol.','quero esse','Residencial carne de sol'],[tres,'quero esse de frango','Residencial frango'],['A Nordestina leva carne de sol e calabresa.','quero essa','Nordestina']]){const c=await vai(b,f,n);assert(!c.msgs.at(-1).texto.includes('Qual deles'),c.msgs.at(-1).texto)}
 });
 await t('não pede o comprovante antes da chave',async()=>{
   const vai=async(resposta,fala='calabresa G, rua A 10, pix')=>{const c=conv(fala);await responder(c,{resumoNoFim:true},fila(R({resposta})));return c.msgs.at(-1).texto};
   const x=await vai('Anotei! Pode mandar o comprovante do Pix quando puder!');assert(!x.includes('comprovante')&&x.startsWith('Anotei'),x);
   assert(!(await vai('Pode mandar o comprovante do Pix quando puder!')).includes('comprovante'));
+  assert((await vai('O preparo começa depois que o comprovante for conferido.','calabresa G, rua A 10, pix. demora?')).includes('comprovante'));
+  assert(!(await vai('Anotei! Já estou passando o pedido para a cozinha, tá certo?')).includes('cozinha'));
   assert((await vai('Pode mandar o comprovante por aqui.','calabresa G, rua A 10, pix. mando o comprovante por aqui?')).includes('comprovante'));
+});
+await t('observação que só repete a quantidade ou a divisão sai',async()=>{
+  const c=conv('deixa um x-burguer só');await responder(c,{},fila(R({pedido:P({itens:[{nome:'X-Burguer',qtd:1,obs:'Tirar 1 unidade'}]})})));assert.equal(c.pedido.itens[0].obs,'');
+  const d=conv('deixa sem ovo');await responder(d,{},fila(R({pedido:P({itens:[{nome:'X-Egg',qtd:1,obs:'tirar 1 ovo'}]})})));assert.equal(d.pedido.itens[0].obs,'tirar 1 ovo');
+  const e=conv('3 bauru, 20 no pix e o resto em dinheiro, sem troco');await responder(e,{},fila(R({pedido:P({obs:'Pix de R$ 20,00',itens:[{nome:'Bauru',qtd:3}]})})));assert.equal(e.pedido.obs,'');
 });
 await t('pagamento dividido explica a taxa do cartão',async()=>{
   const B='Residencial Raquel de Queiroz',cfg={cartao:'1,00'},c=conv('x-egg pra rua 9 120. 5 vai ser no pix e 7 vai ser no cartão');await responder(c,cfg,fila(R({pedido:P({endereco:'Rua 9, 120',bairro:B,itens:[{nome:'X-Egg',qtd:1}]})})));

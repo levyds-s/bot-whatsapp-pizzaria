@@ -411,9 +411,12 @@ globalThis.Bot = (() => {
     if (novos.length !== 1) return null;
     const x = achar(novos[0].nome), i = c.msgs.findLastIndex(m => m.de !== 'cliente'), j = c.msgs.slice(0, i + 1).findLastIndex(m => m.de === 'cliente');
     // Os ingredientes ("leva frango e bacon") não são opções.
-    const dito = c.msgs.slice(j + 1, i + 1).filter(m => m.tipo !== 'cardapio').map(m => m.texto ?? '').join('\n').replace(/\([^)]*\)/g, ' ').replace(/\b(?:que )?(?:levam?|v[eê]m com)\b[^.;:\n]*/gi, ' ');
+    let falou = c.msgs.slice(j + 1, i + 1).filter(m => m.tipo !== 'cardapio').map(m => m.texto ?? '').join('\n').replace(/\([^)]*\)/g, ' ');
+    const dito = falou.replace(/\b(?:que )?(?:levam?|v[eê]m com)\b[^.;:\n]*/gi, ' ');
     const [tipo] = norm(x.nome).split(' '), raiz = tipo.slice(0, -1), irmaos = CARDAPIO.itens.filter(y => y.categoria === x.categoria && norm(y.nome).split(' ')[0] === tipo && norm(y.nome) !== tipo);
-    let resto = ` ${norm(dito)} `, opcoes = CARDAPIO.itens.filter(y => y.categoria === x.categoria && new RegExp(`(?<![\\p{L}-])${y.nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}-])`, 'u').test(dito));
+    let resto = ` ${norm(dito)} `, opcoes = CARDAPIO.itens.filter(y => y.categoria === x.categoria).sort((a, b) => b.nome.length - a.nome.length).filter(y => {
+      const re = new RegExp(`(?<![\\p{L}-])${y.nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}-])`, 'gu'), tem = re.test(falou); // o nome como está no cardápio; ingrediente vem em minúscula
+      falou = falou.replace(re, '|'); return tem; });
     if (opcoes.length < 2 && irmaos.length > 1 && resto.includes(` ${raiz}`)) opcoes = irmaos.map(y => [y, norm(y.nome).slice(tipo.length + 1)]).sort((a, b) => b[1].length - a[1].length).filter(([, n]) => { const tem = resto.includes(` ${n} `); resto = resto.replaceAll(` ${n} `, ' | '); return tem; }).map(([y]) => y);
     if (opcoes.length < 2 || opcoes.length > 6 || !opcoes.includes(x)) return null;
     const nomes = opcoes.sort((a, b) => CARDAPIO.itens.indexOf(a) - CARDAPIO.itens.indexOf(b)).map(y => `*${y.nome}*`);
@@ -522,7 +525,7 @@ globalThis.Bot = (() => {
       if (!f.includes('?') && /\bquase pront\w*\b/.test(n)) return true;
       if (!f.includes('?') && /\bja (?:vou )?(?:deix\w*|separ\w*|reserv\w*)\b.*\b(?:separad\w*|pront\w*|reservad\w*|pedido)\b/.test(n)) return true; // ninguém separou nada ainda
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
-      if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
+      if (f.includes('?') && !SO_JEITO.test(n) || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
       return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|passei|passando|passar|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
     };
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
@@ -1028,7 +1031,11 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (p.obs && ` ${norm(p.endereco)} `.includes(` ${norm(p.obs)} `)) p.obs = ''; // "quadra I" já está no endereço
       // "Tirar Bauru" de um pedido que já não tem Bauru, ou a divisão que já vai no pagamento: só confundem a cozinha.
       if (p.obs && c.pedido.itens.some(i => new RegExp(`^(?:tirar?|tirado|remover|removido|retirar|cancelar|sem) (?:o |a |os |as |\\d+ |um |uma )?${norm(i.nome)}$`).test(norm(p.obs)) && !p.itens.some(y => norm(y?.nome) === norm(i.nome)))) p.obs = '';
-      if (p.divide && /\b(?:pag\w*|resto|restante|parte|metade)\b/.test(norm(p.obs)) && norm(p.obs).match(FORMAS) && !/pizzaria/i.test(p.obs)) p.obs = '';
+      // "Deixa um x-burguer só" virava "1x X-Burguer (Tirar 1 unidade)": a quantidade já diz.
+      const soQuantidade = o => /^(?:(?:tirar?|tirado|remover|removido|retirar|menos|deixar?|so|somente|apenas) )+(?:\d+|uma?|dois|duas)(?: (?:unidades?|so|apenas))*$/.test(norm(o));
+      if (soQuantidade(p.obs)) p.obs = '';
+      p.itens = p.itens.map(i => i && soQuantidade(i.obs) ? { ...i, obs: '' } : i);
+      if (p.divide && /\b(?:pag\w*|resto|restante|parte|metade|\d+)\b/.test(norm(p.obs)) && norm(p.obs).match(FORMAS) && !/pizzaria/i.test(p.obs)) p.obs = '';
       semLado = ladoEmDuvida(c, p, cfg); if (semLado) p.bairro = '';
       if (soSim && marca(semObs(p)) === marca(semObs(c.pedido))) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
       if (r?.clienteConfirmou === true && c.mostrada && c.mostrada === marca(c.pedido) && marca(semObs(p)) === marca(semObs(c.pedido)) && !obsPedida(novas, c.pedido, p)) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
@@ -1203,7 +1210,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     texto = texto.replace(/(^|[.!?:…]\s+|\n)([^.!?:…\n]*\s(?:sua|seu|a|o|as|os|uma|um|de|da|do|em|na|no|para|pra|com|e|é))[ \t]*\n*(?=\[\[COMANDA\]\])/gi, '$1');
     // Ainda sem o "sim": "como você já confirmou, me manda o comprovante" confundia.
     if (!c.altera) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(/\bja (?:foi |esta |ta )?confirm\w*\b/.test(norm(f)))).join(' ')).join('\n').trim() || texto;
-    // Antes do "sim" e da chave, não há o que comprovar. Só fica a frase que diz quando ("depois que eu mandar a chave") ou responde a ele.
+    // Antes do "sim" e da chave, não há o que comprovar. Fica o aviso de que o preparo só começa depois dele.
     if (!c.altera && !c.cobrado && !/\bcomprovante\b/.test(novas)) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(/\bcomprovante\b/.test(norm(f)) && !/\b(?:depois|assim que|chave|codigo)\b/.test(norm(f)))).join(' ')).join('\n').trim() || 'Certo!';
     // Pastel sem tamanho é o médio, e a IA já anotou assim: não pergunta.
     if (p.itens.some(i => /^pastel/.test(norm(i?.nome))) && /\b(?:pastel|pasteis) (?:de |do )?(?:carne|queijo|mist[oa]|frango)\b/.test(norm(falasCliente)) && !/\b(?:grande|residencial|tamanhos?)\b/.test(novas)) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(f.includes('?') && /\b(?:medio|tamanho)\b/.test(norm(f)) && !/\bpizza\b/.test(norm(f)))).join(' ')).join('\n').trim() || 'Certo!';
