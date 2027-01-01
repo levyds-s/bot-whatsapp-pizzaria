@@ -7,6 +7,7 @@ import { criarChaves, empurrar, esperar, avisoDe, b64 } from './push.js';
 
 const REENTREGA = 30_000, VALIDADE_CONSULTA = 120_000;
 const VALIDADE_DECISAO = 45_000; // confirmar um pedido horas depois, quando o computador liga, imprimiria fora de hora
+const VALIDADE_FALTOU = 10 * 60_000;
 const LIGADA = 20_000;           // o computador busca a cada 5 segundos
 const MAX_CONVERSAS = 600 * 1024;               // por busca; o computador aceita até 1 MB
 const LEMBRAR_APAGADA = 48 * 3600_000;
@@ -263,6 +264,11 @@ export class Fila extends DurableObject {
     for (const [k, t] of await st.list({ prefix: 't:' })) {
       if (['cliente', 'consulta'].includes(t.tipo) && agora - t.em > VALIDADE_CONSULTA) { await st.delete(k); continue; }
       if (['decisao', 'andamento'].includes(t.tipo) && agora - t.em > VALIDADE_DECISAO) { await st.delete(k); continue; } // a situação do pedido diz o que valeu
+      if (t.tipo === 'faltou' && agora - t.em > VALIDADE_FALTOU) { // a equipe já está vendo com o cliente
+        await st.delete(k);
+        await this.env.CONVERSA.getByName(t.conversa).daComanda({ tipo: t.tipo, id: t.id, status: 0, corpo: { erros: ['o computador da loja não respondeu'] } }).catch(e => console.error('Conversa não soube do aviso:', e.message));
+        continue;
+      }
       if (t.tipo === 'falta' && t.corpo.dia !== diaDaCasa()) { await st.delete(k); continue; }
       if (agora - (this.entregues.get(t.id) ?? 0) < REENTREGA || saem.length >= 20) continue;
       this.entregues.set(t.id, agora);

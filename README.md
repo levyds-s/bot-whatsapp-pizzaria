@@ -35,6 +35,8 @@ Também confirma ou recusa o pedido (precisa do app da comanda 1.0.21 no computa
 
 Com o pedido na cozinha, um botão avisa o cliente: "está pronto" na retirada, "saiu" na entrega (precisa da comanda 1.0.24). O toque só muda a situação na comanda, com a tarefa `POST /bot/decisao` e a `acao` `pronto` ou `saiu`; a mensagem ao cliente é o aviso único que ela já pede quando a equipe muda a situação no app dela. A comanda conta cada mudança em `andamento:<pedidoId>`, e o app acompanha. Com o computador desligado, o botão não funciona nem fica para depois.
 
+**Faltou item:** quando o cliente diz que faltou algo na entrega, o bot procura o pedido em `/bot/situacao`, pergunta qual item se não der para saber, e pede à comanda (1.0.28) o aviso impresso na cozinha, com a tarefa `POST /bot/faltou`. Uma pessoa assume a conversa, e o motivo diz se o aviso saiu na impressora. Com a comanda mais antiga, só chama a pessoa.
+
 Com o app na tela, ele deixa aberto um WebSocket em `/conversas/api/avisos`. Cada mensagem ali só quer dizer "busque agora" e não leva dados. A busca de tempo em tempo continua, a cada 15 segundos com a ligação aberta e a cada 4 sem ela.
 
 O app confere a cada 5 minutos, e ao voltar para a tela, se há versão nova no servidor, e recarrega sozinho quando ninguém está escrevendo nem ouvindo um áudio. "Devolver ao bot" só aparece com uma pessoa atendendo, e avisa quando a IA local está desligada.

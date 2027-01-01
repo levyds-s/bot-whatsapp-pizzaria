@@ -334,7 +334,8 @@ export class Conversa extends DurableObject {
         s.consulta.pedidos = status === 200 && Array.isArray(corpo.pedidos) ? corpo.pedidos : null;
         s.prazos.responder = Date.now();
       }
-    } else if (tipo === 'cliente') {
+    } else if (tipo === 'faltou') this.#avisoFaltaVoltou(id, status, corpo);
+    else if (tipo === 'cliente') {
       if (id === 'cliente-' + s.pedidoId) {
         s.semCadastro = false; // a IA esperava o endereço do cliente para começar
         if (s.cedo && s.prazos.responder) s.prazos.responder = Math.min(s.prazos.responder, Math.max(Date.now(), s.ultima + this.cedo));
@@ -575,13 +576,30 @@ export class Conversa extends DurableObject {
     }
     const falas = copia.msgs.slice(antes).flatMap(m => m.tipo === 'cardapio' ? m.fotos.map(f => ({ imagem: `${s.origem}/cardapio/cardapio-${FOTO[f]}.jpg` })) : [{ texto: m.texto, ...(m.pix && { pix: { ...m.pix, ref: crypto.randomUUID() } }) }]);
 
-    if (copia.estado === 'atendente') { this.#mandar(...falas); return this.#pessoa(copia.motivo); }
+    const aviso = copia.avisoCozinha;
+    delete copia.avisoCozinha;
+    if (copia.estado === 'atendente') { this.#mandar(...falas); if (aviso) this.#avisarCozinha(aviso); return this.#pessoa(copia.motivo); }
     const v = Bot.validar(copia.pedido, cfg), pedido = JSON.stringify(copia.pedido);
     // O cliente repetiu o "sim" enquanto a loja não respondeu: a cobrança que já está esperando sai depois.
     if (s.retida && pedido === s.enviado && falas.some(f => f.pix)) { copia.msgs.length = antes; return; }
     // Vai à comanda quando o cliente confirma, e de novo se ele mudar algo depois (até o pagamento).
     if (copia.estado !== 'conferir' || !v.completo || pedido === s.enviado) return this.#mandar(...falas);
     this.#aComanda(falas, v.total);
+  }
+
+  /** Faltou item na entrega: a comanda imprime um aviso. Quem assume a conversa vê no motivo se ele saiu. */
+  #avisarCozinha(aviso) {
+    const s = this.s, id = `faltou-${crypto.randomUUID()}`, motivo = s.c.motivo;
+    s.c.motivo = `${motivo} O aviso está indo para a impressora da cozinha.`;
+    s.avisoFalta = { id, motivo };
+    s.paraFila.push({ id, tipo: 'faltou', metodo: 'POST', caminho: '/bot/faltou', corpo: { id, telefone: s.fone, ...aviso } });
+    s.prazos.fila = Date.now();
+  }
+  #avisoFaltaVoltou(id, status, corpo) {
+    const s = this.s, a = s.avisoFalta;
+    if (a?.id !== id) return;
+    s.avisoFalta = null;
+    if (s.c.motivo.startsWith(a.motivo)) s.c.motivo = `${a.motivo} ${status === 200 ? 'O aviso saiu na impressora da cozinha.' : `O AVISO NÃO SAIU na impressora: ${Array.isArray(corpo.erros) ? corpo.erros.join('; ') : `erro ${status}`}. Avise a cozinha.`}`.replace('..', '.');
   }
 
   /** Manda o pedido da conversa à comanda; as falas só saem quando ela responder. */
