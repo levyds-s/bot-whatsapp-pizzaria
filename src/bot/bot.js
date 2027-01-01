@@ -530,6 +530,11 @@ globalThis.Bot = (() => {
   // "Aceita cartão?" respondido só com "Aceitamos sim!": a taxa da máquina precisa aparecer, uma vez por conversa.
   function comTaxa(c, cfg, novas, texto) {
     const taxa = taxaCartao(cfg), C = '(?:cartao|cartoes|credito|debito)';
+    // "No débito é direto", "sem taxa no débito": a taxa vale para qualquer cartão.
+    if (taxa) {
+      const semTaxa = new RegExp(`\\b${C}\\b.*(?:\\bdireto\\b|\\bsem (?:\\w+ ){0,2}(?:taxa|acrescimo)\\b|\\bnao (?:tem|ha|cobra\\w*|paga\\w*) (?:\\w+ ){0,2}(?:taxa|acrescimo)\\b)|\\b(?:sem|nao (?:tem|ha|cobra\\w*|paga\\w*)) (?:\\w+ ){0,2}(?:taxa|acrescimo)\\b.*\\b${C}\\b|\\btaxa\\b.*\\bso (?:no|para|pro|pra) (?:o )?credito\\b`);
+      texto = texto.split(/((?<=[.!?])\s+|\n+)/).map(f => f.includes('?') || !semTaxa.test(norm(f)) ? f : `No cartão, crédito ou débito, tem uma taxa da maquininha de ${brl(taxa)} por pedido.`).join('');
+    }
     if (!taxa || !perguntou(c) || !new RegExp(`\\b(?:aceita\\w*|tem|pega\\w*|passa\\w*|pode ser)\\b.{0,25}\\b${C}\\b|\\b${C}\\b.{0,15}\\b(?:pode|aceita\\w*)\\b`).test(novas)) return texto;
     if ([texto, ...c.msgs.filter(m => m.de !== 'cliente').map(m => m.texto)].some(x => /\bmaquin\w*\b|\btaxa\b.*\bcartao\b|\bcartao\b.*\btaxa\b/.test(norm(x)))) return texto;
     const frases = texto.split(/((?<=[.!?])\s+|\n+)/), i = frases.findIndex(f => !f.includes('?') && !/R\$/.test(f) && /\b(?:aceit\w*|cartao|credito|debito|sim|claro|pode|combinado|beleza|certo|tranquilo)\b/.test(norm(f)));

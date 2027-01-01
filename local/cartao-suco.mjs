@@ -7,7 +7,7 @@ const umAviso = c => avisos(c) === 1 && /R\$ 1,00/.test(tudo(c)), suco = c => !/
 export default [
   duvida(1, ['aceita cartão?'], umAviso),
   duvida(2, ['boa noite, vcs passam cartão?'], umAviso),
-  duvida(3, ['aceita débito?'], umAviso),
+  duvida(3, ['aceita débito?'], c => umAviso(c) && !/d[ée]bito[^.!?\n]*(?:direto|sem taxa|n[ãa]o tem)/i.test(tudo(c))),
   duvida(4, ['2 bauru, rua 9 120', 'aceita cartão?'], umAviso),
   duvida(5, ['aceita cartão?', 'e crédito, aceita?'], c => avisos(c) >= 1 && avisos(c) <= 2),
   { n: 6, f: ['2 bauru, rua 9 120', 'pode ser no cartão?'], total: 26, ok: umAviso },
