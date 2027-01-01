@@ -451,4 +451,27 @@ await t('faixa de preço do suco vem do cardápio',async()=>{
   assert((await diz('Sucos e vitaminas de R$ 5,00 a R$ 7,00.')).includes('R$ 7,00'));
   assert((await diz('Suco de R$ 5,00 a R$ 7,00.',{falta:'Suco maracujá 400ml, Suco cajá 400ml'})).includes('por R$ 5,00'));
 });
+await t('"Avenida 80" é a casa 80 da avenida',async()=>{
+  const B='Residencial Raquel de Queiroz',vai=async(endereco,resposta='Anotei!')=>{const c=conv('x-egg, '+endereco+', pix');await responder(c,{},fila(R({pedido:P({endereco,bairro:B,itens:[{nome:'X-Egg',qtd:1}]}),resposta})));return c};
+  for(const [a,b] of [['Avenida 80','Avenida, nº 80'],['av 80','Avenida, nº 80'],['Av. 80','Avenida, nº 80'],['Avenida, nº 80','Avenida, nº 80'],['Avenida, 80','Avenida, nº 80'],['Avenida casa 80','Avenida, nº 80'],['Avenida número 80','Avenida, nº 80'],['Avenida 80, quadra B','Avenida, nº 80, quadra B'],['Avenida 9, 120','Avenida 9, 120'],['Avenida 9, nº 120','Avenida 9, nº 120'],['Avenida 9, casa 120','Avenida 9, casa 120'],['Avenida Brasil, 80','Avenida Brasil, 80'],['Rua 9, 120','Rua 9, 120']]){const c=await vai(a),x=c.msgs.at(-1).texto;assert.equal(c.pedido.endereco,b);assert(x.includes(b)&&!/número da casa/.test(x),x)}
+  const c=await vai('Avenida 80','Anotei! Qual o número da casa?');assert(!/Qual o número/.test(c.msgs.at(-1).texto));
+  const d=await vai('Rua 9');assert.equal(d.msgs.at(-1).texto,'Qual é o número da casa?');
+});
+await t('"quero esse" com mais de uma opção pergunta qual',async()=>{
+  const vazioP=P({tipo:null,endereco:'',bairro:'',pagamento:null,itens:[]}),vai=async(bot,fala,nome,extra={})=>{const c=conv('tem pastel de calabresa?');c.msgs.push({de:'bot',texto:bot},{de:'cliente',texto:fala});c.pedido={...c.pedido};await responder(c,{},fila(R({pedido:{...vazioP,...extra,itens:[{nome,qtd:1}]},resposta:'Anotei!'})));return c};
+  const tres='Temos os residenciais de frango, carne de sol e carne, que levam calabresa. Qual você quer?',nomes='Temos o Residencial frango (R$ 13,00), o Residencial carne de sol e o Residencial carne.';
+  for(const b of [tres,nomes])for(const f of ['quero esse então','pode ser esse','vou querer esse, rua 9 120, pix']){const c=await vai(b,f,'Residencial frango'),x=c.msgs.at(-1).texto;assert(x.includes('Qual deles você quer: *Residencial frango*, *Residencial carne de sol* ou *Residencial carne*?'),x);assert.equal(c.pedido.itens.length,0)}
+  const e=await vai(tres,'quero esse, rua 9 120, pix','Residencial frango',{tipo:'entrega',endereco:'Rua 9, 120',pagamento:'pix'});assert.equal(e.pedido.endereco,'Rua 9, 120');
+  for(const [b,f,n] of [['Temos o Residencial frango, que leva frango, carne e calabresa.','quero esse então','Residencial frango'],[tres,'quero esse de frango','Residencial frango'],['A Nordestina leva carne de sol e calabresa.','quero essa','Nordestina']]){const c=await vai(b,f,n);assert(!c.msgs.at(-1).texto.includes('Qual deles'),c.msgs.at(-1).texto)}
+});
+await t('não pede o comprovante antes da chave',async()=>{
+  const vai=async(resposta,fala='calabresa G, rua A 10, pix')=>{const c=conv(fala);await responder(c,{resumoNoFim:true},fila(R({resposta})));return c.msgs.at(-1).texto};
+  const x=await vai('Anotei! Pode mandar o comprovante do Pix quando puder!');assert(!x.includes('comprovante')&&x.startsWith('Anotei'),x);
+  assert(!(await vai('Pode mandar o comprovante do Pix quando puder!')).includes('comprovante'));
+  assert((await vai('Pode mandar o comprovante por aqui.','calabresa G, rua A 10, pix. mando o comprovante por aqui?')).includes('comprovante'));
+});
+await t('pagamento dividido explica a taxa do cartão',async()=>{
+  const B='Residencial Raquel de Queiroz',cfg={cartao:'1,00'},c=conv('x-egg pra rua 9 120. 5 vai ser no pix e 7 vai ser no cartão');await responder(c,cfg,fila(R({pedido:P({endereco:'Rua 9, 120',bairro:B,itens:[{nome:'X-Egg',qtd:1}]})})));
+  assert(c.msgs.at(-1).texto.includes('R$ 5,00 no Pix e R$ 8,00 no cartão (já com a taxa de R$ 1,00 da maquininha)'),c.msgs.at(-1).texto);
+});
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');
