@@ -3,6 +3,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { lerCardapio } from './cardapio-app.js';
 import { assinar } from './seguranca.js';
+import { dataDeHoje, naoAbre } from './casa.js';
 import { criarChaves, empurrar, esperar, avisoDe, b64 } from './push.js';
 
 const REENTREGA = 30_000, VALIDADE_CONSULTA = 120_000;
@@ -78,6 +79,15 @@ export class Fila extends DurableObject {
     this.#avisar(true);
     return true;
   }
+
+  // ---- "Hoje não abre", no app Conversas ----
+  /** Não depende do computador da loja. Amanhã deixa de valer sozinho. */
+  async mudarFechado(fechado) {
+    await this.ctx.storage.put('fechado', { dia: dataDeHoje(), fechado });
+    this.#avisar(true);
+  }
+  async botaoFechado() { return (await this.ctx.storage.get('fechado')) ?? null; }
+  async fechadoHoje() { return naoAbre(this.env, await this.botaoFechado()); }
 
   // ---- Notificações no celular ----
   async chaveDosAvisos() {
@@ -179,7 +189,7 @@ export class Fila extends DurableObject {
   async ligada() { return Date.now() - this.visto < LIGADA; }
 
   /** Para o app Conversas (src/painel.js). */
-  async conversas(desde) { return { ...(await this.#conversasDesde(desde)), loja: await this.ligada(), acabou: (await this.casa())?.falta ?? '' }; }
+  async conversas(desde) { return { ...(await this.#conversasDesde(desde)), loja: await this.ligada(), acabou: (await this.casa())?.falta ?? '', fechadoHoje: await this.fechadoHoje() }; }
 
   /** Conta a tentativa antes de conferir a senha. false = passou do limite; espera 15 minutos. */
   async tentarSenha(quem) {

@@ -11,6 +11,7 @@ let loja = true; // o computador da loja está ligado?
 let desde = 0, relogio = 0, buscando = false, deNovo = false, chegou = 0, dentro = false, aberta = '', mostrada = '';
 
 let acabou = null; // o que acabou hoje, como está na comanda. null: ainda não se sabe
+let fechadoHoje = null; // a pizzaria não abre hoje? null: ainda não se sabe
 let lidas = {};
 try { lidas = JSON.parse(localStorage.getItem('lidas')) || {}; } catch {}
 
@@ -98,7 +99,7 @@ async function buscar() {
       if (r.tudo) conversas.clear();
       for (const c of r.lista) c.apagada ? conversas.delete(c.nome) : conversas.set(c.nome, c);
       mais = r.lista.length > 0 && r.ate !== desde; // muita coisa vem em partes
-      desde = r.ate; loja = r.loja !== false; acabou = r.acabou ?? null;
+      desde = r.ate; loja = r.loja !== false; acabou = r.acabou ?? null; fechadoHoje = r.fechadoHoje ?? null;
     }
     for (const v of velhas) if (v.hid && v.msgs.length && conversas.get(v.nome)?.hid !== v.hid) arquivar(v);
     chegou = Date.now();
@@ -166,14 +167,14 @@ function pedirSenha(erro) {
   desde = chegou = carregou = proxima = 0; busca = { q: '', lista: [], proxima: 0 }; dentro = false; mostrada = marca = '';
   tocando?.pause();
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
-  acabou = null; conferiuAvisos = false;
+  acabou = fechadoHoje = null; conferiuAvisos = false;
   $('#lista').replaceChildren(); $('#msgs').replaceChildren(); $('#pedido').replaceChildren(); $('#titulo').textContent = $('#fone').textContent = $('#motivo').textContent = '';
   $('#app').hidden = true; $('#entrar').hidden = false;
   $('#erro').textContent = erro;
 }
 
 // ---- Tela ----
-function desenhar() { desenharLista(); desenharConversa(); desenharAcabou(); }
+function desenhar() { desenharLista(); desenharConversa(); desenharAcabou(); desenharFechado(); }
 
 function desenharLista() {
   const q = simples($('#busca').value.trim()), numeros = q.replace(/\D/g, '');
@@ -601,7 +602,7 @@ const partes = t => (t ?? '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean)
 function desenharAcabou() {
   const b = $('#acabou'), l = partes(acabou);
   b.hidden = acabou === null; b.classList.toggle('tem', l.length > 0);
-  b.textContent = l.length ? `Acabou hoje: ${l.join(', ')}` : 'Acabou alguma coisa hoje?';
+  b.textContent = l.length ? `Acabou hoje: ${l.join(', ')}` : 'Acabou algo hoje?';
 }
 const folha = $('#falta');
 /** Bacon e Frango são pizza e adicional: o bot distingue pela palavra "adicional". */
@@ -639,6 +640,26 @@ $('#falta-salvar').addEventListener('click', async () => {
   catch (e) { if (e.status === 401) pedirSenha('Entre de novo para continuar.'); else { $('#falta-erro').hidden = false; $('#falta-erro').textContent = e.status ? e.message : 'Sem conexão. Tente de novo.'; } }
   b.disabled = false;
 });
+
+// ---- Hoje não abre ----
+function desenharFechado() {
+  const b = $('#fechar');
+  b.hidden = fechadoHoje === null; b.classList.toggle('sim', !!fechadoHoje);
+  b.textContent = fechadoHoje ? 'Hoje não abre. Toque se for abrir' : 'Hoje não abre?';
+}
+$('#fechar').addEventListener('click', () => {
+  const fechar = !fechadoHoje, d = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Fortaleza' });
+  perguntar('', fechar ? 'Hoje a pizzaria não abre?' : 'Hoje a pizzaria vai abrir?',
+    fechar ? `Vale só para hoje, ${d}. O bot avisa quem escrever que está fechado e não anota pedido. Os pedidos que já estão na comanda continuam.` : `O bot volta a anotar pedidos hoje, ${d}, no horário de sempre.`,
+    fechar ? 'Não abre' : 'Vai abrir', () => mudarFechado(fechar), !fechar);
+});
+async function mudarFechado(fechado) {
+  const b = $('#fazer');
+  b.disabled = true; $('#recusa').hidden = true;
+  try { await api('hoje', { fechado }); fechadoHoje = fechado; desenharFechado(); caixa.close(); }
+  catch (e) { if (e.status === 401) pedirSenha('Entre de novo para continuar.'); else { $('#recusa').hidden = false; $('#recusa').textContent = e.status ? e.message : 'Sem conexão. Tente de novo.'; } }
+  b.disabled = false;
+}
 
 // ---- Avisos no celular ----
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

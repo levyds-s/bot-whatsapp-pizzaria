@@ -11,3 +11,12 @@ export function lerCasa(d) {
     dia: texto(d.dia, 20), hora: /^\d{2}:\d{2}$/.test(hora) ? hora : '',
   };
 }
+
+/** O dia de hoje em Fortaleza (AAAA-MM-DD). Vira à meia-noite. */
+export const dataDeHoje = (agora = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza', year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
+
+/** Hoje a pizzaria não abre? O botão do app Conversas ({ dia, fechado }) vale mais que FECHADO_EM, e só no dia em que foi tocado. */
+export function naoAbre(env, botao, agora) {
+  const data = dataDeHoje(agora);
+  return botao?.dia === data ? botao.fechado : String(env.FECHADO_EM ?? '').split(',').some(d => d.trim() === data);
+}

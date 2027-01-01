@@ -53,7 +53,7 @@ export class Conversa extends DurableObject {
   }
   get teste() { return this.#ehTeste(this.s?.numeroId); }
   #casa() {
-    const s = this.s, cfg = casa(this.env, s?.cadastro, this.app, new Date(), this.teste);
+    const s = this.s, cfg = casa(this.env, s?.cadastro, this.app, new Date(), this.teste, this.botao);
     // Quem começou o pedido antes das 22h termina de pedir.
     if (!cfg.fechadoHoje && !cfg.horario && cfg.hora >= '22:00' && cfg.hora < '22:30' && s?.c.pedido.itens.length && ['bot', 'conferir'].includes(s.c.estado)) cfg.hora = '21:59';
     return cfg;
@@ -484,9 +484,9 @@ export class Conversa extends DurableObject {
   /** Usa os preços do app da comanda. Sem eles, vale a cópia de src/bot/cardapio.js. */
   async #atualizarCardapio() {
     try {
-      const loja = this.env.FILA.getByName('loja'), [novo, app] = await Promise.all([loja.cardapio(), loja.casa()]);
+      const loja = this.env.FILA.getByName('loja'), [novo, app, botao] = await Promise.all([loja.cardapio(), loja.casa(), loja.botaoFechado()]);
       if (novo) globalThis.CARDAPIO = novo;
-      this.app = app;
+      this.app = app; this.botao = botao;
     } catch (e) { console.error('Não deu para ler o cardápio da loja:', e.message); }
   }
 

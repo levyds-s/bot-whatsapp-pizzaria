@@ -45,6 +45,8 @@ No rodapé da conversa, a seta com um traço recolhe o motivo da chamada e os av
 
 O sino no alto da lista ativa as notificações naquele aparelho (Web Push, `src/push.js`, sem serviço de fora). Toca quando um pedido chega para conferir e quando um cliente espera uma pessoa, e lembra depois de 5, 15, 30 e 60 minutos se ninguém responder. "Ok" e "obrigado" depois da resposta não tocam. O aviso não leva nome, telefone nem mensagem visíveis, porque aparece na tela bloqueada. No iPhone e no iPad só funciona pela Tela de Início (sistema 16.4 ou mais novo); no Android e no Windows, pelo navegador; o APK ainda não recebe. As chaves são criadas sozinhas e ficam no objeto `Fila`. Trocar `CONVERSAS_SENHA` desliga os avisos dos aparelhos antigos.
 
+"Hoje não abre" fecha a pizzaria só naquele dia (vira à meia-noite): o bot avisa quem escrever e não anota pedido, mesmo com o computador da loja desligado. Vale mais que `FECHADO_EM`, então também serve para abrir em um dia daquela lista. O número de teste continua sempre aberto.
+
 "Acabou hoje" marca, pelo cardápio, o que o bot não pode vender. Vale na hora e vira a tarefa `POST /bot/falta` (comanda 1.0.26), que guarda no mesmo campo "Acabou hoje" das informações da casa. Com uma comanda mais antiga, vale só para o bot, até alguém mudar o campo por lá ou o dia virar (4h).
 
 ### No Android
