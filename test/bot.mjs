@@ -170,7 +170,7 @@ const diz=async(c,f,o)=>{const q=o===undefined?fila():fila(R({pedido:c.pedido,..
 await t('depois do pedido confirmado o bot continua, sem chamar ninguém',async()=>{
   for(const [f,min,y] of [['obrigado',5,'Por nada'],['ok',90,'Combinado'],['demora muito?',20,'até 60 minutos'],['já saiu?',10,'avisa por aqui'],['boa tarde',10,'já foi confirmado'],['já paguei',5,'confere o comprovante'],[{texto:'[Imagem]',midia:{id:'1'}},5,'Recebi'],['manda o pix de novo',5,Bot.codigoPix({chave:PIX.pix,valor:2500})]]){const c=pronto(min),x=await diz(c,f);assert(x.includes(y),x);assert.equal(c.estado,'cozinha',f);assert.equal(x.n,0)}
   const c=pronto(),x=await diz(c,'vocês abrem amanhã?',{resposta:'Abrimos sim, das 18h às 22h. [[COMANDA]] Posso confirmar o pedido?'});assert.equal(String(x),'Abrimos sim, das 18h às 22h.');assert.equal(c.estado,'cozinha');
-  const d=pronto(),y=await diz(d,'aceita cartão?',{resposta:'Aceitamos sim!',pedido:P({...E,itens:b(2),pagamento:'cartao'})});assert.equal(String(y),'Aceitamos sim!');assert.equal(d.pedido.pagamento,'pix');assert.equal(d.estado,'cozinha')});
+  const d=pronto(),y=await diz(d,'aceita cartão?',{resposta:'Aceitamos sim!',pedido:P({...E,itens:b(2),pagamento:'cartao'})});assert.equal(String(y),'Aceitamos sim! No cartão tem só uma taxa da maquininha de R$ 1,00 por pedido.');assert.equal(d.pedido.pagamento,'pix');assert.equal(d.estado,'cozinha')});
 await t('depois do pedido confirmado: problema, cancelar, pessoa e atraso chamam alguém',async()=>{
   for(const [f,min] of [['veio errado',40],['faltou o refrigerante',50],['chegou tudo frio',50],['quero cancelar o pedido',3],['quero falar com alguém',3],['me arruma um desconto?',5],['cadê meu pedido?',75],['ainda não chegou',80]]){const c=pronto(min),x=await diz(c,f);assert.equal(c.estado,'atendente',f);assert(/uma pessoa/.test(x),x)}
   const c=pronto();await diz(c,'tenho alergia a ovo, tem ovo?',{resposta:'x'});assert.equal(c.estado,'atendente')});
@@ -429,4 +429,26 @@ await t('x-tudo não existe, promessa sem confirmação e observação que confu
   c=nova();await ver(c,'3 bauru, rua 9 120, 20 no pix e o resto em dinheiro, sem troco',{pedido:{...pg,obs:'Pagar R$ 20,00 no Pix e o restante em dinheiro',itens:[I('Bauru',{qtd:3})]}},cfg);assert.equal(c.pedido.obs,'');assert.equal(c.pedido.divide.length,2);
   c=nova();await ver(c,'um x-egg',{pedido:{itens:[I('X-Egg')]}},cfg);x=(await ver(c,'mais um igual só que sem ovo',{resposta:'Anotei o X-Egg e o X-Misto sem ovo.',pedido:{itens:[I('X-Egg'),I('X-Misto',{obs:'sem ovo'})]}},cfg)).x;assert(x.startsWith('Anotei 1 X-Egg (sem ovo).')&&!x.includes('X-Misto'),x)});
 }
+await t('aceita cartão sempre avisa da taxa, uma vez só',async()=>{
+  const cfg={cartao:'1,00'},vazioP=P({endereco:'',bairro:'',pagamento:null,itens:[]}),vai=async(fala,resposta,cf=cfg,c=conv(fala))=>{await responder(c,cf,fila(R({pedido:vazioP,resposta})));return c};
+  let c=await vai('aceita cartão?','Boa noite! Aceitamos sim! Vai querer o quê?'),x=c.msgs.at(-1).texto;assert(x.startsWith('Boa noite! Aceitamos sim! No cartão tem só uma taxa da maquininha de R$ 1,00 por pedido. Vai querer'),x);
+  x=(await vai('pode ser no cartão?','Combinado!')).msgs.at(-1).texto;assert(x.startsWith('Combinado! No cartão tem só uma taxa'),x);
+  for(const z of ['No cartão tem uma taxa de R$ 1,00 da maquininha, mas no débito é direto.','No débito não tem taxa.','A taxa é só no crédito.']){x=(await vai('aceita débito?','Aceitamos sim! '+z+' Vai querer o quê?')).msgs.at(-1).texto;assert.equal(x,'Aceitamos sim! No cartão, crédito ou débito, tem uma taxa da maquininha de R$ 1,00 por pedido. Vai querer o quê?')}
+  x=(await vai('aceita cartão?','Aceitamos crédito e débito, com taxa de R$ 1,00 da maquininha. No Pix não tem taxa.')).msgs.at(-1).texto;assert(x.endsWith('No Pix não tem taxa.')&&x.startsWith('Aceitamos crédito e débito, com'),x);
+  c.msgs.push({de:'cliente',texto:'e aceita débito?'});await vai('', 'Aceitamos sim!',cfg,c);assert(!c.msgs.at(-1).texto.includes('taxa'));
+  for(const [f,r,cf] of [['aceita cartão?','Aceitamos! Tem uma taxa de R$ 1,00 da máquina.',cfg],['aceita cartão?','Aceitamos sim!',{}],['aceita pix?','Aceitamos sim!',cfg]]){x=(await vai(f,r,cf)).msgs.at(-1).texto;assert.equal((x.match(/taxa/g)??[]).length,r.includes('taxa')?1:0,x)}
+  c=conv('2 bauru');c.estado='cozinha';c.confirmado=Date.now()-3e5;c.pedido=P();c.msgs.push({de:'bot',texto:'Pedido confirmado!'},{de:'cliente',texto:'aceita cartão?'});await responder(c,cfg,fila(R({resposta:'Aceitamos sim!'})));x=c.msgs.at(-1).texto;assert(x.includes('R$ 1,00')&&c.pedido.pagamento==='pix',x);
+});
+await t('frase cortada pela comanda sai inteira',async()=>{
+  for(const [a,b] of [['Beleza, tá certo! Só um detalhe: no cartão tem uma taxa de R$ 1,00 da maquininha.\n\nConfirma se está tudo certinho para eu fechar sua [[COMANDA]]?','da maquininha.\n\n*Seu pedido*'],['Anotei! Dá uma olhada [[COMANDA]] Tudo certo?','Dá uma olhada\n\n*Seu pedido*'],['Ficou assim:\n\n[[COMANDA]]\n\nTudo certo?','Ficou assim:\n\n*Seu pedido*']]){const c=conv('calabresa G, rua A 10, cartão');await responder(c,{cartao:'1,00'},fila(R({pedido:P({pagamento:'cartao'}),resposta:a}),R({pedido:P({pagamento:'cartao'}),resposta:a})));const x=c.msgs.at(-1).texto;assert(x.includes(b)&&!x.includes('fechar sua')&&/Tudo certo\?$/.test(x),x)}
+});
+await t('faixa de preço do suco vem do cardápio',async()=>{
+  const diz=async(resposta,cfg={})=>{const c=conv('o que tem de bebida?');await responder(c,cfg,fila(R({pedido:P({endereco:'',bairro:'',pagamento:null,itens:[]}),resposta})));return c.msgs.at(-1).texto};
+  assert((await diz('Se preferir suco, temos os de 400ml entre R$ 5,00 e R$ 7,00.')).includes('entre R$ 5,00 e R$ 6,00.'));
+  let y=await diz('Os sucos de 400ml custam R$ 5,00 (goiaba, manga, acerola e maracujá) e as vitaminas também variam entre R$ 6,00 e R$ 7,00. Também temos Cajuína de 1L por R$ 10,00.');
+  assert(y.startsWith('Os sucos de 400 ml custam R$ 5,00 (goiaba, manga e acerola) e R$ 6,00 (maracujá e cajá) e as vitaminas também variam entre R$ 6,00 e R$ 7,00. Também temos Cajuína'),y);
+  for(const z of ['Os sucos de goiaba, manga e acerola são R$ 5,00, e os de maracujá e cajá são R$ 6,00.','O suco de maracujá 400ml custa R$ 6,00.'])assert((await diz(z)).includes(z),z);
+  assert((await diz('Sucos e vitaminas de R$ 5,00 a R$ 7,00.')).includes('R$ 7,00'));
+  assert((await diz('Suco de R$ 5,00 a R$ 7,00.',{falta:'Suco maracujá 400ml, Suco cajá 400ml'})).includes('por R$ 5,00'));
+});
 console.log(n,'testes;',Bot.regras({}).length,'caracteres de regras');

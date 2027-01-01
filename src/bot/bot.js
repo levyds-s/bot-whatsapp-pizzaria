@@ -508,6 +508,40 @@ globalThis.Bot = (() => {
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
     return limpo.replace(/\[\[[^\]]*\]\]/g, '').trim() ? limpo : texto.trim();
   }
+  // "Sucos entre R$ 5,00 e R$ 7,00": a IA juntava o preço da vitamina. Vale o do cardápio.
+  function faixaDoSuco(cfg, texto) {
+    const precos = CARDAPIO.itens.filter(i => norm(i.nome).startsWith('suco') && !semEstoque(emFalta(cfg), i.nome)).flatMap(i => Object.values(i.precos));
+    if (!precos.length) return texto;
+    const de = brl(Math.min(...precos)), ate = brl(Math.max(...precos)), V = 'R\\$\\s*\\d+(?:,\\d{2})?';
+    return texto.split(/((?<=[.!?])\s+|\n+)/).map(f => !/\bsucos?\b/.test(norm(f)) || /\b(?:vitaminas?|refri\w*|bebidas?|coca|cajuina|agua)\b/.test(norm(f)) ? f
+      : f.replace(new RegExp(`\\b(entre|de) ${V} (e|a|até) ${V}`, 'gi'), (_, a, b) => de === ate ? `por ${de}` : `${a} ${de} ${b} ${ate}`)).join('');
+  }
+  // "Sucos por R$ 5,00 (goiaba, manga e maracujá)": o maracujá é R$ 6,00. Sabor cujo preço não está na frase: a frase sai do cardápio.
+  function sucoCerto(cfg, texto) {
+    const ha = CARDAPIO.itens.filter(i => norm(i.nome).startsWith('suco') && !semEstoque(emFalta(cfg), i.nome)).map(i => ({ sabor: i.nome.split(' ')[1], preco: Object.values(i.precos)[0] }));
+    const juntos = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l.at(-1)}` : l[0];
+    const certa = [...new Set(ha.map(x => x.preco))].sort((a, b) => a - b).map(v => `${brl(v)} (${juntos(ha.filter(x => x.preco === v).map(x => x.sabor))})`);
+    return texto.split(/((?<=[.!?])\s+|\n+)/).map(f => {
+      const corte = f.search(/,? e (?:as |de )?vitaminas?\b/i), suco = corte < 0 ? f.replace(/[.!?]+$/, '') : f.slice(0, corte), resto = f.slice(suco.length), n = norm(suco), valores = lerValores(suco);
+      if (!/\bsucos?\b/.test(n) || !valores.length || /\?/.test(f) || /\b(?:vitaminas?|refri\w*|coca|cajuina|guarana|pepsi|agua|bauru|pizza|pastel|total|anotei)\b/.test(n)) return f;
+      return ha.some(x => new RegExp(`\\b${norm(x.sabor)}\\b`).test(n) && !valores.includes(x.preco)) ? `Os sucos de 400 ml custam ${juntos(certa)}${resto}` : f;
+    }).join('');
+  }
+  // "Aceita cartão?" respondido só com "Aceitamos sim!": a taxa da máquina precisa aparecer, uma vez por conversa.
+  function comTaxa(c, cfg, novas, texto) {
+    const taxa = taxaCartao(cfg), C = '(?:cartao|cartoes|credito|debito)';
+    // "No débito é direto", "sem taxa no débito": a taxa vale para qualquer cartão.
+    if (taxa) {
+      const semTaxa = new RegExp(`\\b${C}\\b.*(?:\\bdireto\\b|\\bsem (?:\\w+ ){0,2}(?:taxa|acrescimo)\\b|\\bnao (?:tem|ha|cobra\\w*|paga\\w*) (?:\\w+ ){0,2}(?:taxa|acrescimo)\\b)|\\b(?:sem|nao (?:tem|ha|cobra\\w*|paga\\w*)) (?:\\w+ ){0,2}(?:taxa|acrescimo)\\b.*\\b${C}\\b|\\btaxa\\b.*\\bso (?:no|para|pro|pra) (?:o )?credito\\b`);
+      texto = texto.split(/((?<=[.!?])\s+|\n+)/).map(f => f.includes('?') || !semTaxa.test(norm(f)) ? f : `No cartão, crédito ou débito, tem uma taxa da maquininha de ${brl(taxa)} por pedido.`).join('');
+    }
+    if (!taxa || !perguntou(c) || !new RegExp(`\\b(?:aceita\\w*|tem|pega\\w*|passa\\w*|pode ser)\\b.{0,25}\\b${C}\\b|\\b${C}\\b.{0,15}\\b(?:pode|aceita\\w*)\\b`).test(novas)) return texto;
+    if ([texto, ...c.msgs.filter(m => m.de !== 'cliente').map(m => m.texto)].some(x => /\bmaquin\w*\b|\btaxa\b.*\bcartao\b|\bcartao\b.*\btaxa\b/.test(norm(x)))) return texto;
+    const frases = texto.split(/((?<=[.!?])\s+|\n+)/), i = frases.findIndex(f => !f.includes('?') && !/R\$/.test(f) && /\b(?:aceit\w*|cartao|credito|debito|sim|claro|pode|combinado|beleza|certo|tranquilo)\b/.test(norm(f)));
+    if (i < 0 || /\bnao\b/.test(norm(frases[i]))) return texto;
+    frases[i] += ` No cartão tem só uma taxa da maquininha de ${brl(taxa)} por pedido.`;
+    return frases.join('');
+  }
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -1002,6 +1036,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       turnos.push({ role: 'assistant', content: JSON.stringify(r ?? {}) }, { role: 'user', content: '[SISTEMA] O cliente ainda não viu essa resposta. Corrija e mande o JSON inteiro de novo:\n- ' + erros.join('\n- ') });
     }
     const dizer = texto => {
+      texto = comTaxa(c, cfg, novas, sucoCerto(cfg, faixaDoSuco(cfg, texto)));
       // Foto só para quem pediu: quem já escolheu o item recebia a do cardápio sem querer.
       if (p.itens.length && !/\b(?:cardapio|menu|fotos?|imagem|sabor\w*|opc\w*|quais|qual|que tem|tem (?:o )?que|tipos?|lista|precos?|valor\w*|mostra\w*|manda de novo|abriu|abre)\b/.test(novas)) texto = texto.replace(MARCA_FOTO, '').trim() || texto;
       const pedidas = [...texto.matchAll(MARCA_FOTO)].map(m => norm(m[1]));
@@ -1144,6 +1179,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     c.estado = 'bot';
     // "O total ficou em [[COMANDA]].": a frase fica cortada; a comanda já traz o total.
     let texto = semFrasesErradas(r.resposta, p).replace(/[ ,]*(?:e )?o total (?:fica|ficou|vai ficar|deu) (?:em|de)\s*:?\s*(?=\[\[COMANDA\]\])/gi, ' ').replace(/(\[\[COMANDA\]\])\s*[.,;:?]+/g, '$1');
+    // "Confirma se está certinho para eu fechar sua [[COMANDA]]?": sem a comanda no meio, a frase fica cortada.
+    texto = texto.replace(/(^|[.!?:…]\s+|\n)([^.!?:…\n]*\s(?:sua|seu|a|o|as|os|uma|um|de|da|do|em|na|no|para|pra|com|e|é))[ \t]*\n*(?=\[\[COMANDA\]\])/gi, '$1');
     // Ainda sem o "sim": "como você já confirmou, me manda o comprovante" confundia.
     if (!c.altera) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(/\bja (?:foi |esta |ta )?confirm\w*\b/.test(norm(f)))).join(' ')).join('\n').trim() || texto;
     // Pastel sem tamanho é o médio, e a IA já anotou assim: não pergunta.
