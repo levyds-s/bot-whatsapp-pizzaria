@@ -884,6 +884,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   const MEU_PEDIDO = /\b(?:cade|meu pedido|minha pizza|ja (?:saiu|ta (?:pronto|vindo|chegando)|esta (?:pronto|vindo|chegando))|saiu (?:pra|para) entrega|(?:ta|esta) perto|fiz (?:o|meu) pedido (?:as|ha|faz|desde)|nao chegou|situacao do pedido|status|como (?:ta|esta) o pedido)\b/;
   function querSituacao(c) {
     const novas = c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1), t = norm(novas.map(m => m.texto).join(' '));
+    if (querFaltou(c)) return true;
     if (!t || t.length >= 80 || PROBLEMA.test(t) || CANCELA.test(t) || temAlergia(t) || PEDE_PIX.test(t) || JA_PAGOU.test(t) && !/\bfiz (?:o|meu) pedido\b/.test(t)) return false;
     // Antes de pedir, "demora quanto?" é sobre o prazo da casa. Só vale quando ele fala de um pedido que já fez.
     if (c.estado === 'bot') return !c.pedido.itens.length && !c.altera && MEU_PEDIDO.test(t) && !/\b(?:quero|queria|fazer|anota|manda)\b/.test(t);
@@ -913,12 +914,88 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     return { texto: [texto, espera].filter(Boolean).join('\n\n') };
   }
 
+  // ---- "Faltou a coca": o item não veio na entrega. A cozinha recebe um aviso impresso e uma pessoa assume a conversa. ----
+  const VEIO = '(?:veio|vieram|chegou|chegaram|mandaram|entregaram|recebi|recebemos|trouxe|trouxeram)', SO = '(?:so|apenas|somente)';
+  const FALTOU = new RegExp(`\\b(?:falt(?:ou|aram|ando)|esquec(?:eu|eram)|(nao ${VEIO})|(${VEIO} (?:\\w+ ){0,3}?sem)|(${SO} ${VEIO}|${VEIO} ${SO}))\\b`);
+  // O que faltou não é item: "faltou o troco", "faltou pagar", "não mandaram o cardápio".
+  const NAO_ITEM = /^(?:(?:de|o|a|os|as|um|uma|so|me|eu|seu|meu|ainda) )*(?:troco|dinheiro|pix|chave|codigo|comprovante|pagamento|endereco|numero|cardapio|fotos?|mensagem|resposta|link|aviso|motoboy|entregador|ninguem|mim|nada|energia|luz|internet|educacao|atencao|respeito|pouco|muito|quanto|tempo|\d+ (?:min\w*|horas?|reais)|pagar|pedir|dizer|falar|avisar|informar|responder|confirmar|escolher|anotar|ainda)\b/;
+  const RESOLVEU = /\b(?:deixa (?:pra|para) la|esquece|achei|encontrei|nao falt\w*|faltou nada|nada nao|ja (?:chegou|veio)|(?:estava|tava|ta|esta) aqui|me enganei|engano)\b/;
+  const TIPOS = [[/^(?:refri\w*|bebidas?)$/, 'bebidas'], [/^pizzas?$/, 'pizzas'], [/^paste(?:l|is)$/, 'pasteis'], [/^(?:pao|paes|paozinhos?)$/, 'paes'], [/^(?:sanduiches?|lanches?|hamburgue\w*|burgue\w*)$/, 'sanduiches']];
+  const falaNova = c => c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto ?? '').join(', ');
+  // Como norm(), mas guarda as vírgulas: elas separam um item do outro.
+  const comVirgula = x => x.split(/[,;.!?\n]+/).map(norm).filter(Boolean).join(' , ');
+  /** O que o cliente disse que faltou: { oque, tudo, fraco }, ou null. "fraco" também pode ser o pedido inteiro que não chegou. */
+  function faltaDita(fala) {
+    const t = comVirgula(fala), m = FALTOU.exec(t);
+    if (!m || /\b(?:nao|nem) falt/.test(t)) return null;
+    if (m[3]) return { oque: '', fraco: false };
+    const corta = x => x.split(/\b(?:so|mas|porem|quero|queria|pode|podem|como|veio|chegou)\b/)[0].replace(/\b(?:na|no|nas|nos)(?: (?:meu|minha))? \w+/g, ' ').trim();
+    const depois = corta(t.slice(m.index + m[0].length)), antes = t.slice(0, m.index).split(/,|\b(?:mas|porem|e|que)\b/).at(-1).trim();
+    if (NAO_ITEM.test(depois) || NAO_ITEM.test(antes)) return null;
+    return { oque: m[1] ? [antes, depois] : depois || m[2] ? [depois] : [antes], fraco: !!(m[1] || m[2]) };
+  }
+  const palavras = x => norm(x).split(' ').filter(y => y.length > 2 && !['com', 'sem', 'que', 'dos', 'das', 'uma', 'litro', 'litros', 'lata', 'borda', 'meu', 'minha'].includes(y)).map(y => y.replace(/^coquinha$/, 'coca').replace(/s$/, ''));
+  /** Acha no pedido o que o cliente citou. "duvida": mais de um item serve. */
+  function itensCitados(oque, itens) {
+    const certos = new Set(), duvida = new Set();
+    for (const parte of oque.split(/,|\b(?:e|mais)\b/)) {
+      const ditas = norm(parte).split(' '), tipo = ditas.map(d => TIPOS.find(([re]) => re.test(d))?.[1]).find(Boolean);
+      const ha = tipo ? itens.filter(i => norm(i.categoria).startsWith(tipo)) : itens, p = palavras(parte);
+      // O tamanho só desempata: "coca de 1 litro", "calabresa G".
+      const conta = i => { const n = palavras(i.nome).filter(y => p.includes(y)).length; return n && n + norm(i.nome).split(' ').filter(y => /^(?:[pmg]|\d+l?|litro|lata)$/.test(y) && ditas.includes(y)).length / 10; };
+      const notas = ha.map(conta), maior = Math.max(0, ...notas), serve = maior ? ha.filter((_, k) => notas[k] === maior) : tipo ? ha : [];
+      if (serve.length === 1 || !maior && ditas.some(d => /^(?:bebidas|refri\w*s|pizzas|pasteis|paes|paozinhos|sanduiches|lanches)$/.test(d))) serve.forEach(i => certos.add(i));
+      else serve.forEach(i => duvida.add(i));
+    }
+    return { certos: [...certos], duvida: [...duvida].filter(i => !certos.has(i)) };
+  }
+  const esperaQual = c => c.faltou && Date.now() - c.faltou.em < 30 * 60_000;
+  function querFaltou(c) {
+    const fala = falaNova(c), t = norm(fala);
+    if (!t || t.length > 300 || !(c.estado === 'cozinha' || c.estado === 'bot' && !c.pedido.itens.length && !c.altera) || temAlergia(t) || CANCELA.test(t)) return false;
+    return !!(esperaQual(c) || faltaDita(fala));
+  }
+  /** Resposta para quem disse que faltou algo, com os pedidos do telefone dele. Em c.avisoCozinha vai o que imprimir. null: não é caso de aviso. */
+  function faltouItem(c, r) {
+    const fala = falaNova(c), antes = esperaQual(c) ? c.faltou : null, dita = faltaDita(fala) ?? { oque: [comVirgula(fala)], fraco: false };
+    delete c.faltou;
+    if (antes && RESOLVEU.test(norm(fala))) return r('Que bom! Qualquer coisa, é só chamar.');
+    const chegou = antes || new RegExp(`\\b(?:${VEIO}|entregue)\\b`).test(norm(fala).replace(new RegExp(`\\bnao ${VEIO}\\b`, 'g'), ''));
+    const saiu = p => ['saiuEntrega', 'finalizado'].includes(p.situacao) || p.tipo === 'retirada' && p.situacao === 'pronto';
+    const lista = (c.situacao ?? []).filter(p => p.id && p.itens?.length && p.situacao !== 'cancelado' && !['conferir', 'recusado'].includes(p.estado)).map(p => {
+      let achou = { certos: [], duvida: [] };
+      for (const o of dita.oque || []) { achou = itensCitados(o, p.itens); if (achou.certos.length || achou.duvida.length) break; }
+      return { p, ...achou, nota: (achou.certos.length ? 4 : achou.duvida.length ? 2 : 0) + (saiu(p) ? 3 : 0) };
+    }).sort((a, b) => b.nota - a.nota);
+    const x = antes ? lista.find(y => y.p.id === antes.pedido) ?? lista[0] : lista[0];
+    if (!x) return null;
+    const { p, certos, duvida } = x, tudo = certos.length === p.itens.length;
+    // Ainda em preparo, "faltou a coca" costuma ser "esqueci de pedir". Depois de meia hora, a equipe pode só não ter marcado que saiu.
+    if (!chegou && !saiu(p) && !(certos.length && Date.now() - p.criado > 30 * 60_000)) return null;
+    if (dita.fraco && (!certos.length && !duvida.length || tudo && !chegou)) return null; // "veio sem queijo", ou o pedido todo que não chegou
+    const coisa = (dita.oque || []).some(o => palavras(o).some(y => !/^(?:item|iten|coisa|algo|alguma?|algun|produto|parte|pedido|gente|voce|moca?|amiga?|boa|noite|ola|aqui|entrega|entregar|mandar|colocar|trazer|vir)$/.test(y)));
+    if (!certos.length && !antes && (duvida.length || !coisa)) {
+      c.faltou = { em: Date.now(), fala, pedido: p.id };
+      const nomes = duvida.map(i => i.nome);
+      return r(nomes.length > 1 ? `Poxa, desculpa por isso! Qual faltou: ${nomes.slice(0, -1).join(', ')} ou ${nomes.at(-1)}?` : 'Poxa, desculpa por isso! Me diz qual item faltou, que eu já aviso a cozinha.');
+    }
+    const itens = certos.map(i => i.nome + (i.qtd > 1 ? ` (o pedido tinha ${i.qtd})` : '')), dito = [antes?.fala, fala].filter(Boolean).join(' / ').slice(0, 300);
+    c.avisoCozinha = { pedido: p.id, itens, fala: dito };
+    return r(`Poxa, desculpa por isso! Vou avisar a cozinha${certos.length ? ` que faltou ${certos.map(i => i.nome).join(' e ')}` : ''} e chamar uma pessoa da equipe para resolver com você.`,
+      `Faltou item no pedido nº ${p.numero}: ${itens.join(', ') || 'o cliente não disse qual'}. Ele disse: "${dito}".`);
+  }
+
   /** Resposta certa sem a IA, ou null. Também decide quando a mensagem já é de outro pedido. */
   function depoisDoPedido(c, cfg) {
     const min = depois(c), i = c.msgs.findLastIndex(m => m.de !== 'cliente') + 1, novas = c.msgs.slice(i), t = norm(novas.map(m => m.texto).join(' '));
     const r = (resposta, atendente = null) => ({ resposta, pedido: c.pedido, clienteConfirmou: false, atendente });
     const prazo = c.pedido.tipo === 'retirada' ? 'A gente te avisa por aqui quando ficar pronto.' : `A entrega costuma levar ${cfg.tempo || 'até 60 minutos, conforme a demanda'}. A gente te avisa por aqui quando sair.`;
-    if (c.situacao) { const x = situacao(c.situacao, t, cfg); return r(x.texto, x.pessoa ?? null); }
+    if (querFaltou(c)) {
+      const x = faltouItem(c, r);
+      if (x) return x;
+      // Sem pedido para conferir, ou comanda antiga: uma pessoa resolve, como antes.
+      if (c.estado === 'bot') return c.situacao ? r('Sinto muito por isso. Vou chamar uma pessoa da equipe para resolver com você.', `O cliente disse: "${novas.map(m => m.texto).join(' ').slice(0, 200)}"`) : null;
+    } else if (c.situacao) { const x = situacao(c.situacao, t, cfg); return r(x.texto, x.pessoa ?? null); }
     // "Certo", "beleza", "ok" depois do pedido: não precisa de resposta, e cada uma é cobrada.
     if ((min !== null && min <= PRAZO || c.estado === 'conferir' && c.msgs[i - 1]?.de === 'bot' && !/\?\s*$/.test(c.msgs[i - 1].texto ?? '')) && SO_VALEU.test(t) && !/obrigad|brigad|obg|valeu|vlw|^nao/.test(t)) return { silencio: true };
     // Pedido anotado, esperando a equipe: só o prazo. O resto segue como antes.
@@ -941,7 +1018,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
   }
 
   /** Mensagem completa, que não costuma vir em pedaços: dá para esperar menos antes de responder. Depois de "oi" quase sempre vem mais. */
-  const completa = (c, cfg) => (!!naHora(c, cfg) && !SO_OI.test(norm(c.msgs.at(-1).texto)) && !SO_QUERO.test(norm(c.msgs.at(-1).texto))) || querSituacao(c);
+  const completa = (c, cfg) => (!!naHora(c, cfg) && !SO_OI.test(norm(c.msgs.at(-1).texto)) && !SO_QUERO.test(norm(c.msgs.at(-1).texto))) || querSituacao(c) && !querFaltou(c);
 
   // conversa: objeto de nova(); perguntar(turnos) -> objeto JSON do modelo.
   async function responder(c, cfg, perguntar) {

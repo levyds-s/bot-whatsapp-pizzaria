@@ -197,6 +197,22 @@ await t('situação do pedido vem da comanda',async()=>{
     ['cadê meu pedido?',[ped('preparando',75)],'Desculpa a demora','atendente'],['cadê meu pedido?',[ped('finalizado')],'já entregue','atendente'],['cadê meu pedido?',[ped('cancelado')],'cancelado','atendente'],['cadê meu pedido?',[],'Não achei','atendente'],['cadê meu pedido?',[ped('preparando',10,{numero:9}),ped('saiuEntrega',40),ped('cancelado')],'O pedido nº 7 já saiu','bot']]){const [x,z]=await vai(f,l);assert(x.includes(y),x);assert.equal(z,e,x)}
   assert.equal((await vai('demora muito?',[ped('preparando')],'cozinha'))[1],'cozinha');
   for(const f of ['quero uma calabresa G, demora?','demora quanto a entrega?','oi','meu pedido veio errado','quero cancelar meu pedido'])assert(!Bot.querSituacao(conv(f)),f)});
+await t('faltou item: avisa a cozinha, pergunta qual quando não dá para saber, e não confunde com outra coisa',async()=>{
+  const I=[{qtd:1,nome:'Calabresa (G)',categoria:'Pizzas'},{qtd:1,nome:'1/2 Frango + 1/2 Mista (G)',categoria:'Pizzas'},{qtd:2,nome:'Coca-Cola 1 litro',categoria:'Bebidas'}];
+  const ped=(situacao='saiuEntrega',o={})=>({id:'wa-1',numero:7,tipo:'entrega',estado:'confirmado',situacao,criado:Date.now()-20*6e4,itens:I,...o});
+  const diz=async(c,f,l=[ped()])=>{if(c.msgs.at(-1).texto!==f)c.msgs.push({de:'cliente',texto:f});assert(Bot.querSituacao(c),f);c.situacao=l;const q=fila();await responder(c,{},q);assert.equal(q.n,0,f);delete c.situacao;return c.msgs.at(-1).texto};
+  const nova=(f,estado='bot')=>Object.assign(conv(f),{estado,confirmado:Date.now()-20*6e4});
+  for(const [f,...itens] of [['boa noite, faltou a coca no meu pedido',I[2]],['faltou o refrigerante',I[2]],['a pizza chegou mas não veio a coca',I[2]],['a coca não veio, só a pizza',I[2]],['veio sem o refri',I[2]],['faltou a calabresa e a coca',I[0],I[2]],['esqueceram de mandar a pizza de frango',I[1]],['faltaram as pizzas',I[0],I[1]],['minha coca faltou',I[2]],['faltou o ketchup']])
+    for(const e of ['bot','cozinha']){const c=nova(f,e),x=await diz(c,f);assert.equal(c.estado,'atendente',f);assert(x.includes('avisar a cozinha')&&x.includes('uma pessoa'),x);assert.deepEqual(c.avisoCozinha.itens.map(y=>y.split(' (o pedido')[0]),itens.map(y=>y.nome),f);assert.equal(c.avisoCozinha.pedido,'wa-1');assert(c.motivo.includes('nº 7'))}
+  for(const [f,y] of [['faltou um item','qual item faltou'],['faltou uma pizza','Calabresa (G) ou 1/2 Frango + 1/2 Mista (G)'],['só veio a coca','qual item faltou']]){
+    const c=nova(f,'cozinha'),x=await diz(c,f);assert(x.includes(y),x);assert.equal(c.estado,'cozinha');assert(!c.avisoCozinha);
+    const d=structuredClone(c);await diz(d,'a calabresa');assert.equal(d.estado,'atendente');assert.deepEqual(d.avisoCozinha.itens,['Calabresa (G)']);assert(d.avisoCozinha.fala.startsWith(f));
+    const e=structuredClone(c);assert((await diz(e,'achei aqui, desculpa')).startsWith('Que bom'));assert.equal(e.estado,'cozinha');assert(!e.faltou&&!e.avisoCozinha)}
+  // Sem aviso impresso: em preparo, comanda antiga, sem pedido, ingrediente, e o pedido inteiro que não chegou.
+  for(const [f,l] of [['faltou a coca',[ped('preparando')]],['faltou a coca',[ped('saiuEntrega',{itens:undefined,id:undefined})]],['faltou a coca',[]],['a pizza veio sem queijo',[ped()]],['não veio minha pizza nem a coca, não veio nada',[ped('cancelado')]]]){const c=nova(f,'cozinha');await diz(c,f,l);assert(!c.avisoCozinha,f);assert.equal(c.estado,'atendente',f)}
+  {const c=nova('faltou a coca');await diz(c,'faltou a coca',[ped('preparando',{criado:Date.now()-45*6e4})]);assert(c.avisoCozinha)}
+  {const c=nova('faltou a coca');await diz(c,'faltou a coca',[ped('preparando',{id:'wa-2',numero:8}),ped('finalizado')]);assert.equal(c.avisoCozinha.pedido,'wa-1')}
+  for(const f of ['faltou energia aí?','não mandaram o cardápio','faltou o troco','não faltou nada, obrigado','falta muito?','faltou dizer o número','faltou a coca, quero cancelar','não chegou ainda'])assert(!Bot.querSituacao(nova(f))||f==='não chegou ainda',f)});
 await t('a comanda não pede para conferir duas vezes',async()=>{
   const e=conv('x');await responder(e,{},fila(R({resposta:'Confirma o pedido?'})));assert(e.msgs.at(-1).texto.includes('Total:')&&e.msgs.at(-1).texto.match(/\?/g).length===1);
   const c=conv('x');await responder(c,{},fila(R({resposta:'Confere se o pedido tá certinho?\n\n[[COMANDA]]\n\nTudo certo?'})));assert.equal(c.msgs.at(-1).texto.match(/\?/g).length,1);assert(!c.msgs.at(-1).texto.includes('Confere'));

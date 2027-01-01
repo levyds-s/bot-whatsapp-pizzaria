@@ -183,6 +183,19 @@ const testes = {
     await t.meta('cadê meu pedido?'); q = await t.pega('/bot/situacao'); await t.pc([{ id: q.id, status: 404, corpo: { ok: false } }]);
     await ate(() => t.disse('Vou chamar alguém'), 'sem situação');
   },
+  'faltou item: pede para imprimir na cozinha, chama uma pessoa e diz a ela se saiu': async t => {
+    for (const ok of [true, false]) {
+      await t.pc(); await t.meta('faltou a coca'); const q = await t.pega('/bot/situacao');
+      await t.pc([{ id: q.id, status: 200, corpo: { ok: true, pedidos: [{ id: 'wa-1', numero: 7, tipo: 'entrega', estado: 'confirmado', situacao: 'saiuEntrega', criado: Date.now() - 600000, itens: [{ qtd: 1, nome: 'Coca-Cola 1 litro', categoria: 'Bebidas' }, { qtd: 1, nome: 'Calabresa (G)', categoria: 'Pizzas' }] }] } }]);
+      const f = await t.pega('/bot/faltou');
+      assert.deepEqual(f.corpo, { id: f.id, telefone: PARA, pedido: 'wa-1', itens: ['Coca-Cola 1 litro'], fala: 'faltou a coca' });
+      await ate(() => t.disse('Vou avisar a cozinha que faltou Coca-Cola 1 litro'), 'resposta'); assert.equal(t.claude.length, 0);
+      await ate(async () => (await t.conversa()).motivo?.endsWith('indo para a impressora da cozinha.'), 'motivo');
+      await t.pc([ok ? { id: f.id, status: 200, corpo: { ok: true } } : { id: f.id, status: 503, corpo: { erros: ['A impressora não respondeu.'] } }]);
+      const c = await t.conversa(); assert.equal(c.estado, 'atendente'); assert(c.motivo.endsWith(ok ? 'O aviso saiu na impressora da cozinha.' : 'O AVISO NÃO SAIU na impressora: A impressora não respondeu. Avise a cozinha.'), c.motivo);
+      await t.mandar('nova'); t.saiu.length = 0;
+    }
+  },
   'pedido: só confirma ao cliente depois da comanda, e avisa quando a equipe confirma': async t => {
     await fechar(t);
     const p = await t.pega('/bot/pedido');
