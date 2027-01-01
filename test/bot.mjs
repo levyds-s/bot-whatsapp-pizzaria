@@ -432,6 +432,7 @@ await t('x-tudo não existe, promessa sem confirmação e observação que confu
 await t('aceita cartão sempre avisa da taxa, uma vez só',async()=>{
   const cfg={cartao:'1,00'},vazioP=P({endereco:'',bairro:'',pagamento:null,itens:[]}),vai=async(fala,resposta,cf=cfg,c=conv(fala))=>{await responder(c,cf,fila(R({pedido:vazioP,resposta})));return c};
   let c=await vai('aceita cartão?','Boa noite! Aceitamos sim! Vai querer o quê?'),x=c.msgs.at(-1).texto;assert(x.startsWith('Boa noite! Aceitamos sim! No cartão tem só uma taxa da maquininha de R$ 1,00 por pedido. Vai querer'),x);
+  x=(await vai('pode ser no cartão?','Combinado!')).msgs.at(-1).texto;assert(x.startsWith('Combinado! No cartão tem só uma taxa'),x);
   c.msgs.push({de:'cliente',texto:'e aceita débito?'});await vai('', 'Aceitamos sim!',cfg,c);assert(!c.msgs.at(-1).texto.includes('taxa'));
   for(const [f,r,cf] of [['aceita cartão?','Aceitamos! Tem uma taxa de R$ 1,00 da máquina.',cfg],['aceita cartão?','Aceitamos sim!',{}],['aceita pix?','Aceitamos sim!',cfg]]){x=(await vai(f,r,cf)).msgs.at(-1).texto;assert.equal((x.match(/taxa/g)??[]).length,r.includes('taxa')?1:0,x)}
   c=conv('2 bauru');c.estado='cozinha';c.confirmado=Date.now()-3e5;c.pedido=P();c.msgs.push({de:'bot',texto:'Pedido confirmado!'},{de:'cliente',texto:'aceita cartão?'});await responder(c,cfg,fila(R({resposta:'Aceitamos sim!'})));x=c.msgs.at(-1).texto;assert(x.includes('R$ 1,00')&&c.pedido.pagamento==='pix',x);
@@ -439,6 +440,9 @@ await t('aceita cartão sempre avisa da taxa, uma vez só',async()=>{
 await t('faixa de preço do suco vem do cardápio',async()=>{
   const diz=async(resposta,cfg={})=>{const c=conv('o que tem de bebida?');await responder(c,cfg,fila(R({pedido:P({endereco:'',bairro:'',pagamento:null,itens:[]}),resposta})));return c.msgs.at(-1).texto};
   assert((await diz('Se preferir suco, temos os de 400ml entre R$ 5,00 e R$ 7,00.')).includes('entre R$ 5,00 e R$ 6,00.'));
+  let y=await diz('Os sucos de 400ml custam R$ 5,00 (goiaba, manga, acerola e maracujá) e as vitaminas também variam entre R$ 6,00 e R$ 7,00. Também temos Cajuína de 1L por R$ 10,00.');
+  assert(y.startsWith('Os sucos de 400 ml custam R$ 5,00 (goiaba, manga e acerola) e R$ 6,00 (maracujá e cajá) e as vitaminas também variam entre R$ 6,00 e R$ 7,00. Também temos Cajuína'),y);
+  for(const z of ['Os sucos de goiaba, manga e acerola são R$ 5,00, e os de maracujá e cajá são R$ 6,00.','O suco de maracujá 400ml custa R$ 6,00.'])assert((await diz(z)).includes(z),z);
   assert((await diz('Sucos e vitaminas de R$ 5,00 a R$ 7,00.')).includes('R$ 7,00'));
   assert((await diz('Suco de R$ 5,00 a R$ 7,00.',{falta:'Suco maracujá 400ml, Suco cajá 400ml'})).includes('por R$ 5,00'));
 });
