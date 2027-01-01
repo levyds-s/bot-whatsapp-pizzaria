@@ -61,7 +61,7 @@ export default [
   { n: 50, f: ['quero um pastel de frango', 'ele vem com catupiry?', `sim então pode ser, ${R} pix`], total: [null, null, 9] },
   { n: 51, f: [`uma mista G, ${R}`, 'quanto fica com borda de chocolate?', 'deixa sem borda mesmo, pix'], total: [null, null, 32] },
   { n: 52, f: ['qual é maior, o pastel de 8 ou o de 13?', 'então quero 2 do maior, de frango', `${R}, pix`], total: [null, null, 27] },
-  { n: 53, f: ['tem pastel de calabresa?', 'quero esse então', `${R} pix`], total: [null, null, 14] },
+  { n: 53, f: ['tem pastel de calabresa?', 'quero esse então', 'o de frango', `${R} pix`], total: [null, null, null, 14] },
   { n: 54, f: ['quanto custa o exagerado?', 'e o nordestino?', 'vou querer o mais barato dos dois', `${R} pix`], total: [null, null, null, 19] },
   { n: 55, f: [`2 bauru, ${R}`, 'pix', 'não', 'opa, esqueci, põe também 3 coxinha'], total: [null, null, null, 35.5], sim: false, estado: 'conferir' },
 ];

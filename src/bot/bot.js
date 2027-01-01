@@ -160,6 +160,9 @@ globalThis.Bot = (() => {
   // "Rua 9": falta o número da casa. Pergunta uma vez só; ponto de referência, quadra ou esquina também servem.
   const NUMERO = 'Qual é o número da casa?';
   const semNumero = (p, cfg) => { const n = norm(p.endereco); return p.tipo === 'entrega' && !p.referencia && !norm(cfg.cadastro).includes(n) && (/^(?:rua|r) \d+$/.test(n) || /^(?:rua|r|avenida|av|travessa|tv) [a-z ]+$/.test(n) && !/\b(?:quadra|lote|bloco|apto|casa|sn|s n|esquina|frente|perto|lado)\b/.test(n)); };
+  // "Avenida 80" é a avenida, casa nº 80 (Levy, 01/01). Em "Rua 9", o 9 é o nome da rua.
+  const AVENIDA = /^\s*(?:(?:na|é na|e na)\s+)?(?:avenida|av\.?)\s*,?\s*(?:(?:casa|número|numero|nº|n°|n\.?)\s*)*(\d{1,5} ?[a-z]?)(?=\s*$|\s*[,.;-](?!\s*(?:\d|n[ºo°.\s]|n[uú]mero|casa)))/i;
+  const naAvenida = p => typeof p.endereco === 'string' && AVENIDA.test(p.endereco) ? { ...p, endereco: p.endereco.replace(AVENIDA, 'Avenida, nº $1') } : p;
   function comNumero(c, p) {
     if (!c.msgs.findLast(m => m.de !== 'cliente')?.texto?.includes(NUMERO)) return p;
     const n = String(c.msgs.at(-1).texto ?? '').trim().match(/^(?:(?:é|e|o|a|n|nº|n°|número|numero|casa)[ .:]+)*(\d{1,5} ?[a-z]?)[ .!]*$/i)?.[1];
@@ -211,7 +214,7 @@ globalThis.Bot = (() => {
     if (maquina && x + y + maquina === total) { if (CARTOES.includes(a.forma)) x += maquina; else y += maquina; }
     return x + y === total && x > 0 && y > 0 ? [{ forma: a.forma, valor: x }, { forma: b.forma, valor: y }] : null;
   }
-  const dizPartes = (partes, troco) => partes.map(x => `${brl(x.valor)} ${naForma(x.forma)}${x.forma === 'dinheiro' && troco ? ` (troco para ${brl(troco)})` : ''}`).join(' e ');
+  const dizPartes = (partes, troco, maquina) => partes.map(x => `${brl(x.valor)} ${naForma(x.forma)}${maquina && CARTOES.includes(x.forma) ? ` (já com a taxa de ${brl(maquina)} da maquininha)` : ''}${x.forma === 'dinheiro' && troco ? ` (troco para ${brl(troco)})` : ''}`).join(' e ');
   /** "5 vai ser no pix e 7 no cartão": a IA lia 5 e 7 como quantidade do lanche. */
   function semValorNaQtd(c, p, texto) {
     const valores = partesDitas(texto).map(x => x.valor / 100).filter(x => x > 1), soltos = comCentavos(texto).split(' ');
@@ -400,6 +403,25 @@ globalThis.Bot = (() => {
     const x = achar(item.nome);
     return { item, texto: `X-${nome} não temos, mas o *${x.nome}* é parecido: leva ${x.desc.toLowerCase()}, por ${precoDe(x)}.\n\nPode ser ele?` };
   }
+  // "Quero esse" depois de o bot citar duas ou mais opções: a IA anotava a primeira. Pergunta qual.
+  const ESSE = /^(?:(?:entao|sim|ok|ta|ah|pronto|eu|boa) )*(?:quero|queria|vou querer|vou de|pode ser|manda|me ve|anota|bota|coloca|prefiro)(?: (?:um|uma|1))? (?:esse|essa|este|esta|desse|dessa|deste|desta)(?: (?:entao|mesmo|mesma|ai|dai|por favor|pfv))*(?= (?:rua|r|avenida|av|no|na|em|pra|para|pix|cartao|dinheiro|e)\b|$)/;
+  function esseQual(c, p, t) {
+    if (!ESSE.test(t)) return null;
+    const era = new Set(c.pedido.itens.map(i => norm(i.nome))), novos = p.itens.filter(i => i?.categoria !== 'Adicionais' && !era.has(norm(i?.nome)) && achar(i?.nome));
+    if (novos.length !== 1) return null;
+    const x = achar(novos[0].nome), i = c.msgs.findLastIndex(m => m.de !== 'cliente'), j = c.msgs.slice(0, i + 1).findLastIndex(m => m.de === 'cliente');
+    // Os ingredientes ("leva frango e bacon") não são opções.
+    let falou = c.msgs.slice(j + 1, i + 1).filter(m => m.tipo !== 'cardapio').map(m => m.texto ?? '').join('\n').replace(/\([^)]*\)/g, ' ');
+    const dito = falou.replace(/\b(?:que )?(?:levam?|v[eê]m com)\b[^.;:\n]*/gi, ' ');
+    const [tipo] = norm(x.nome).split(' '), raiz = tipo.slice(0, -1), irmaos = CARDAPIO.itens.filter(y => y.categoria === x.categoria && norm(y.nome).split(' ')[0] === tipo && norm(y.nome) !== tipo);
+    let resto = ` ${norm(dito)} `, opcoes = CARDAPIO.itens.filter(y => y.categoria === x.categoria).sort((a, b) => b.nome.length - a.nome.length).filter(y => {
+      const re = new RegExp(`(?<![\\p{L}-])${y.nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}-])`, 'gu'), tem = re.test(falou); // o nome como está no cardápio; ingrediente vem em minúscula
+      falou = falou.replace(re, '|'); return tem; });
+    if (opcoes.length < 2 && irmaos.length > 1 && resto.includes(` ${raiz}`)) opcoes = irmaos.map(y => [y, norm(y.nome).slice(tipo.length + 1)]).sort((a, b) => b[1].length - a[1].length).filter(([, n]) => { const tem = resto.includes(` ${n} `); resto = resto.replaceAll(` ${n} `, ' | '); return tem; }).map(([y]) => y);
+    if (opcoes.length < 2 || opcoes.length > 6 || !opcoes.includes(x)) return null;
+    const nomes = opcoes.sort((a, b) => CARDAPIO.itens.indexOf(a) - CARDAPIO.itens.indexOf(b)).map(y => `*${y.nome}*`);
+    return { item: novos[0], texto: `Qual deles você quer: ${nomes.slice(0, -1).join(', ')} ou ${nomes.at(-1)}?` };
+  }
   // O cliente disse que acabou de pedir.
   const FIM = /\b(?:so isso|isso so|so (?:isso )?mesmo|e so|mais nada|nada mais|nao quero mais|so quero isso|(?:somente|apenas) (?:isso|esse|essa|esses|essas)|(?:ta|esta) (?:bom|otimo) assim|(?:pode|vamos|quero) (?:fechar|finalizar)|por enquanto (?:e )?so)\b|^(?:nao|n|nn|nada|so|nenhum[a]?|e isso(?: ai| mesmo)?|isso e tudo|e tudo|fechou|pronto|nao precisa|nao (?:obrigad[oa]|obg|valeu)|obrigad[oa])$|^nao (?:so|e so|vai ser|pix|no|em)\b/;
   const SO_FIM = /^(?:(?:nao|n|nn|nada|so|somente|apenas|isso|e|mesmo|mais|por enquanto|obrigad[oa]|obg|valeu|viu|pode fechar|pode finalizar)(?: |$))+$/;
@@ -429,7 +451,7 @@ globalThis.Bot = (() => {
   const ficouAssim = (era, p, v) => {
     const itens = v.linhas.map(x => `${x.qtd}x ${x.nome}${x.obs ? ` (${x.obs})` : ''}`).join(', '), onde = x => JSON.stringify([x.tipo, x.endereco, x.bairro, x.referencia, x.cliente]);
     const lista = x => JSON.stringify(validar(x, {}).linhas);
-    return [lista(era) !== lista(p) && `Certo, ficou assim: ${itens}.`, onde(era) !== onde(p) && (p.tipo === 'entrega' ? `Entrega em ${[p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', ')}.` : `Retirada na pizzaria, em nome de ${p.cliente}.`), v.partes ? JSON.stringify(era.divide) !== JSON.stringify(p.divide) && `Pagamento: ${dizPartes(v.partes, v.troco)}.` : era.pagamento && (era.divide || era.pagamento !== p.pagamento) && p.pagamento && `Pagamento: ${PAG[p.pagamento].toLowerCase()}.`, p.obs && p.obs !== era.obs && `Anotei também: ${p.obs}.`].filter(Boolean).join('\n');
+    return [lista(era) !== lista(p) && `Certo, ficou assim: ${itens}.`, onde(era) !== onde(p) && (p.tipo === 'entrega' ? `Entrega em ${[p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', ')}.` : `Retirada na pizzaria, em nome de ${p.cliente}.`), v.partes ? JSON.stringify(era.divide) !== JSON.stringify(p.divide) && `Pagamento: ${dizPartes(v.partes, v.troco, v.maquina)}.` : era.pagamento && (era.divide || era.pagamento !== p.pagamento) && p.pagamento && `Pagamento: ${PAG[p.pagamento].toLowerCase()}.`, p.obs && p.obs !== era.obs && `Anotei também: ${p.obs}.`].filter(Boolean).join('\n');
   };
   // Na retirada, sai a frase que pede o endereço ou fala da entrega, e entra a que pede o que falta.
   function semEndereco(texto, v, p) {
@@ -498,11 +520,12 @@ globalThis.Bot = (() => {
       if (p.endereco && f.includes('?') && /\b(?:qual|me (?:passa|diz|fala|manda|informa)|preciso|falta)\b.*\b(?:endereco|rua)\b/.test(n) && !/\b(?:bairro|numero|referencia|quadra|nosso|nossa)\b/.test(n)) return true;
       if (p.tipo === 'entrega' && /\b(?:falta|qual|preciso|me (?:diz|fala|passa|informa))\b.*\b(?:seu|teu|o) nome\b/.test(n) && (p.endereco && p.bairro || !/\b(?:rua|bairro|endereco)\b/.test(n))) return true; // na entrega não precisa
       if (p.endereco && !f.includes('?') && /\bfalta\w*\b.*\bendereco\b/.test(n) && !/\b(?:bairro|numero)\b/.test(n)) return true;
+      if (/^Avenida, nº \d/.test(p.endereco) && /\b(?:qual|falta|preciso|me (?:passa|diz|fala|manda|informa))\b.*\bnumero\b/.test(n)) return true; // o número já veio
       if (!f.includes('?') && /\bja (?:mandei|enviei|passei|encaminhei)\b.*\b(?:pedido|cozinha|preparo)\b/.test(n)) return true;
       if (!f.includes('?') && /\bquase pront\w*\b/.test(n)) return true;
       if (!f.includes('?') && /\bja (?:vou )?(?:deix\w*|separ\w*|reserv\w*)\b.*\b(?:separad\w*|pront\w*|reservad\w*|pedido)\b/.test(n)) return true; // ninguém separou nada ainda
       // Só a frase que afirma que o pedido já foi: "o preparo começa depois do comprovante" e perguntas ficam.
-      if (f.includes('?') || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
+      if (f.includes('?') && !SO_JEITO.test(n) || /\b(comprovante|depois|assim que|quando|minutos|leva|demora|confirmar|confirme|ainda nao)\b/.test(n)) return false;
       return /\b(ja|estou|to|vou|esta|ta|foi|vai)\b.{0,25}\b(mandei|mandando|enviei|enviando|encaminhei|encaminhando|passei|passando|passar|mandar|enviar|encaminhar|indo|foi|vai|em)\b.{0,30}\b(cozinha|preparo)\b|\b(preparando|pedido (anotado|confirmado|enviado))\b|\b(mandei|enviei|encaminhei|enviando|mandando|encaminhando) (seu |o )?pedido\b/.test(n);
     };
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
@@ -638,7 +661,7 @@ globalThis.Bot = (() => {
     // A tabela diz "só de dia" no Bôto, mas a casa entrega à noite também (Levy, 30/12).
     if (p.tipo === 'entrega') l.push([p.endereco, norm(p.bairro) !== norm(CASA) && p.bairro.replace(/\s*\(só de dia\)/i, ''), p.referencia].filter(Boolean).join(', '));
     else l.push('Retirada na pizzaria' + (p.cliente ? `, em nome de ${p.cliente}` : ''));
-    if (v.partes) l.push(dizPartes(v.partes, v.troco));
+    if (v.partes) l.push(dizPartes(v.partes, v.troco, v.maquina));
     else if (p.pagamento) l.push(PAG[p.pagamento] + (p.tipo === 'retirada' && p.pagamento !== 'pix' ? ', na retirada' : '') + (v.troco ? `, troco para ${brl(v.troco)}` : ''));
     else if (p.tipo === 'retirada') l.push('Pagamento na retirada');
     if (p.obs) l.push(p.obs);
@@ -698,7 +721,7 @@ REGRAS DO PEDIDO
 - Se pedirem um sabor que não existe, sugira um que leve o ingrediente. Ex.: pastel de calabresa não tem, mas o Residencial frango leva calabresa e bacon.
 - Endereço: guarde também a quadra, se o cliente disser.
 - Se o cliente não disser, considere entrega. Se disser que vai buscar, é retirada, e aí pergunte o nome. Na entrega, não pergunte o nome.
-- A pizzaria fica no ${CASA}. Se o cliente der só rua e número ("Rua 9, 120", "Avenida 80"), o bairro é "${CASA}": não pergunte. Outro bairro só se ele disser.
+- A pizzaria fica no ${CASA}. Se o cliente der só rua e número ("Rua 9, 120", "Avenida 80"), o bairro é "${CASA}": não pergunte. "Avenida 80" é a avenida, casa número 80: o endereço está completo. Outro bairro só se ele disser.
 - "bairro" tem de ser o nome exato da tabela BAIRROS. Se o que o cliente disse combina com mais de uma linha com taxas diferentes, pergunte qual é. Se não está na tabela, chame o atendente.
 - Pagamento: dinheiro, pix, credito, debito, ou cartao quando ele só disser "cartão" (não precisa perguntar qual). "Troco pra 50" já quer dizer dinheiro.${taxaCartao(cfg) ? ` No cartão há taxa da máquina de ${brl(taxaCartao(cfg))} por pedido; o sistema soma sozinho.` : ''} No dinheiro, "trocoPara" é o valor em reais, ou 0 se não precisa de troco.
 - NUNCA some valores nem escreva um total por conta própria. Onde quiser mostrar o pedido com o total, escreva [[COMANDA]]; o sistema troca pelo texto certo. Para dizer só o valor total no meio de uma frase, escreva [[TOTAL]].
@@ -1072,7 +1095,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (p.tipo === 'retirada' && !p.cliente) p.cliente = nomeDito(c);
       const igual1 = mesmoItem(c, p, novas);
       if (typeof r?.resposta === 'string' && !perguntou(c) && JSON.stringify(igual1.itens) !== JSON.stringify(p.itens)) r.resposta = r.resposta.split(/\n+|(?<=[.!?])\s+/).filter(f => f.includes('?')).join('\n\n') || 'Anotei aqui!';
-      p = comQuadra(c, comNumero(c, semTrocoInventado(c, igual1)));
+      p = comQuadra(c, naAvenida(comNumero(c, semTrocoInventado(c, igual1))));
       if (min === null) p = trocoDito(p, c.msgs.slice(c.msgs.findLastIndex(m => m.de !== 'cliente') + 1).map(m => m.texto).join(' '));
       if (!p.pagamento && Number(p.trocoPara) > 0) p.pagamento = 'dinheiro'; // "troco pra 50"
       if (p.tipo === 'entrega' && p.endereco && pagaAi(c) && !/pagar na pizzaria/i.test(p.obs)) p.obs = [p.obs, 'Vai pagar na pizzaria'].filter(Boolean).join('. ');
@@ -1085,7 +1108,11 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       if (p.obs && ` ${norm(p.endereco)} `.includes(` ${norm(p.obs)} `)) p.obs = ''; // "quadra I" já está no endereço
       // "Tirar Bauru" de um pedido que já não tem Bauru, ou a divisão que já vai no pagamento: só confundem a cozinha.
       if (p.obs && c.pedido.itens.some(i => new RegExp(`^(?:tirar?|tirado|remover|removido|retirar|cancelar|sem) (?:o |a |os |as |\\d+ |um |uma )?${norm(i.nome)}$`).test(norm(p.obs)) && !p.itens.some(y => norm(y?.nome) === norm(i.nome)))) p.obs = '';
-      if (p.divide && /\b(?:pag\w*|resto|restante|parte|metade)\b/.test(norm(p.obs)) && norm(p.obs).match(FORMAS) && !/pizzaria/i.test(p.obs)) p.obs = '';
+      // "Deixa um x-burguer só" virava "1x X-Burguer (Tirar 1 unidade)": a quantidade já diz.
+      const soQuantidade = o => /^(?:(?:tirar?|tirado|remover|removido|retirar|menos|deixar?|so|somente|apenas) )+(?:\d+|uma?|dois|duas)(?: (?:unidades?|so|apenas))*$/.test(norm(o));
+      if (soQuantidade(p.obs)) p.obs = '';
+      p.itens = p.itens.map(i => i && soQuantidade(i.obs) ? { ...i, obs: '' } : i);
+      if (p.divide && /\b(?:pag\w*|resto|restante|parte|metade|\d+)\b/.test(norm(p.obs)) && norm(p.obs).match(FORMAS) && !/pizzaria/i.test(p.obs)) p.obs = '';
       semLado = ladoEmDuvida(c, p, cfg); if (semLado) p.bairro = '';
       if (soSim && marca(semObs(p)) === marca(semObs(c.pedido))) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
       if (r?.clienteConfirmou === true && c.mostrada && c.mostrada === marca(c.pedido) && marca(semObs(p)) === marca(semObs(c.pedido)) && !obsPedida(novas, c.pedido, p)) p = { ...structuredClone(c.pedido), pagamento: p.pagamento, trocoPara: p.trocoPara };
@@ -1197,7 +1224,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       }
     }
     if (!r?.atendente && !erros.length && min === null) { p = semSugerido(c, p, r.resposta); v = validar(p, cfg); }
-    const inventado = !r?.atendente && !erros.length && min === null ? xInventado(c, p, novas) : null;
+    const inventado = !r?.atendente && !erros.length && min === null ? xInventado(c, p, novas) ?? esseQual(c, p, novas) : null;
     if (inventado) {
       const veio = c.pedido;
       c.pedido = { ...p, itens: p.itens.filter(i => i !== inventado.item) }; c.mostrada = ''; c.motivo = ''; c.estado = 'bot';
@@ -1260,6 +1287,8 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     texto = texto.replace(/(^|[.!?:…]\s+|\n)([^.!?:…\n]*\s(?:sua|seu|a|o|as|os|uma|um|de|da|do|em|na|no|para|pra|com|e|é))[ \t]*\n*(?=\[\[COMANDA\]\])/gi, '$1');
     // Ainda sem o "sim": "como você já confirmou, me manda o comprovante" confundia.
     if (!c.altera) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(/\bja (?:foi |esta |ta )?confirm\w*\b/.test(norm(f)))).join(' ')).join('\n').trim() || texto;
+    // Antes do "sim" e da chave, não há o que comprovar. Fica o aviso de que o preparo só começa depois dele.
+    if (!c.altera && !c.cobrado && !/\bcomprovante\b/.test(novas)) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(/\bcomprovante\b/.test(norm(f)) && !/\b(?:depois|assim que|chave|codigo)\b/.test(norm(f)))).join(' ')).join('\n').trim() || 'Certo!';
     // Pastel sem tamanho é o médio, e a IA já anotou assim: não pergunta.
     if (p.itens.some(i => /^pastel/.test(norm(i?.nome))) && /\b(?:pastel|pasteis) (?:de |do )?(?:carne|queijo|mist[oa]|frango)\b/.test(norm(falasCliente)) && !/\b(?:grande|residencial|tamanhos?)\b/.test(novas)) texto = texto.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !(f.includes('?') && /\b(?:medio|tamanho)\b/.test(norm(f)) && !/\bpizza\b/.test(norm(f)))).join(' ')).join('\n').trim() || 'Certo!';
     if (p.tipo === 'retirada' && !perguntou(c)) {
