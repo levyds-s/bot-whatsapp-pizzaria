@@ -508,6 +508,24 @@ globalThis.Bot = (() => {
     const limpo = texto.split(/(\[\[[^\]]*\]\])/).map((x, i) => i % 2 ? x : x.split('\n').map(l => l.split(/(?<=[.!?])\s+/).filter(f => !ruim(f)).join(' ')).join('\n')).join('').trim();
     return limpo.replace(/\[\[[^\]]*\]\]/g, '').trim() ? limpo : texto.trim();
   }
+  // "Sucos entre R$ 5,00 e R$ 7,00": a IA juntava o preço da vitamina. Vale o do cardápio.
+  function faixaDoSuco(cfg, texto) {
+    const precos = CARDAPIO.itens.filter(i => norm(i.nome).startsWith('suco') && !semEstoque(emFalta(cfg), i.nome)).flatMap(i => Object.values(i.precos));
+    if (!precos.length) return texto;
+    const de = brl(Math.min(...precos)), ate = brl(Math.max(...precos)), V = 'R\\$\\s*\\d+(?:,\\d{2})?';
+    return texto.split(/((?<=[.!?])\s+|\n+)/).map(f => !/\bsucos?\b/.test(norm(f)) || /\b(?:vitaminas?|refri\w*|bebidas?|coca|cajuina|agua)\b/.test(norm(f)) ? f
+      : f.replace(new RegExp(`\\b(entre|de) ${V} (e|a|até) ${V}`, 'gi'), (_, a, b) => de === ate ? `por ${de}` : `${a} ${de} ${b} ${ate}`)).join('');
+  }
+  // "Aceita cartão?" respondido só com "Aceitamos sim!": a taxa da máquina precisa aparecer, uma vez por conversa.
+  function comTaxa(c, cfg, novas, texto) {
+    const taxa = taxaCartao(cfg), C = '(?:cartao|cartoes|credito|debito)';
+    if (!taxa || !perguntou(c) || !new RegExp(`\\b(?:aceita\\w*|tem|pega\\w*|passa\\w*|pode ser)\\b.{0,25}\\b${C}\\b|\\b${C}\\b.{0,15}\\b(?:pode|aceita\\w*)\\b`).test(novas)) return texto;
+    if ([texto, ...c.msgs.filter(m => m.de !== 'cliente').map(m => m.texto)].some(x => /\bmaquin\w*\b|\btaxa\b.*\bcartao\b|\bcartao\b.*\btaxa\b/.test(norm(x)))) return texto;
+    const frases = texto.split(/((?<=[.!?])\s+|\n+)/), i = frases.findIndex(f => !f.includes('?') && !/R\$/.test(f) && /\b(?:aceit\w*|cartao|credito|debito|sim|claro|pode)\b/.test(norm(f)));
+    if (i < 0 || /\bnao\b/.test(norm(frases[i]))) return texto;
+    frases[i] += ` No cartão tem só uma taxa da maquininha de ${brl(taxa)} por pedido.`;
+    return frases.join('');
+  }
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
@@ -1002,6 +1020,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
       turnos.push({ role: 'assistant', content: JSON.stringify(r ?? {}) }, { role: 'user', content: '[SISTEMA] O cliente ainda não viu essa resposta. Corrija e mande o JSON inteiro de novo:\n- ' + erros.join('\n- ') });
     }
     const dizer = texto => {
+      texto = comTaxa(c, cfg, novas, faixaDoSuco(cfg, texto));
       // Foto só para quem pediu: quem já escolheu o item recebia a do cardápio sem querer.
       if (p.itens.length && !/\b(?:cardapio|menu|fotos?|imagem|sabor\w*|opc\w*|quais|qual|que tem|tem (?:o )?que|tipos?|lista|precos?|valor\w*|mostra\w*|manda de novo|abriu|abre)\b/.test(novas)) texto = texto.replace(MARCA_FOTO, '').trim() || texto;
       const pedidas = [...texto.matchAll(MARCA_FOTO)].map(m => norm(m[1]));
