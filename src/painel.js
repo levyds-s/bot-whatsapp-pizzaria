@@ -107,6 +107,14 @@ async function acabou(req, env) {
   return await loja.mudarFalta(falta.trim()) ? json({ ok: true }) : json({ erro: 'A comanda ainda não ligou ao bot. Abra o servidor da comanda e tente de novo.' }, 409);
 }
 
+/** "Hoje não abre": o bot avisa quem escrever e não anota pedido até o fim do dia. */
+async function hoje(req, env) {
+  const fechado = (await req.json().catch(() => null))?.fechado;
+  if (typeof fechado !== 'boolean') return json({ erro: 'Pedido inválido.' }, 400);
+  await env.FILA.getByName('loja').mudarFechado(fechado);
+  return json({ ok: true });
+}
+
 export async function painel(req, env, url) {
   const rota = `${req.method} ${url.pathname.replace('/conversas/api/', '')}`;
   const senha = env.CONVERSAS_SENHA ?? '';
@@ -127,6 +135,7 @@ export async function painel(req, env, url) {
   if (rota === 'GET chave-avisos') return json({ chave: await env.FILA.getByName('loja').chaveDosAvisos() });
   if (['POST ligar-avisos', 'POST desligar-avisos', 'POST testar-avisos'].includes(rota)) return avisos(rota, req, env, url);
   if (rota === 'GET acabou' || rota === 'POST acabou') return acabou(req, env);
+  if (rota === 'POST hoje') return hoje(req, env);
   if (rota === 'POST comando') return comando(req, env);
   if (rota === 'POST apagar') return apagar(req, env);
   if (rota === 'GET historico') return json(await historico.listar({ antes: Number(p.get('antes')) || 0, q: (p.get('q') ?? '').slice(0, 100) }));

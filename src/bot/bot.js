@@ -568,11 +568,11 @@ globalThis.Bot = (() => {
   const MARCA_FOTO = /\[\[CARDAPIO(?::([^\]]*))?\]\]/g;
   // Quantos itens do cardápio aparecem com preço no texto: 4 ou mais é cardápio escrito.
   const listados = t => { const n = String(t).split(/\n|;|,(?!\d)/).filter(x => /\d/.test(x)).map(norm); return CARDAPIO.itens.filter(i => n.some(x => x.includes(norm(i.nome)) && Object.values(i.precos).some(c => x.includes(norm((c / 100).toFixed(2))) || new RegExp(`\\b${c / 100}\\b`).test(x)))).length; };
-  // Aberto todos os dias, menos terça, das 18h às 22h.
+  // Aberto todos os dias, menos terça, das 17h30 às 22h.
   // Um dia em FECHADO_EM (feriado) vale mais que o horário escrito no app; o horário do app só a IA entende.
-  const fechado = cfg => !!cfg?.fechadoHoje || !cfg?.horario && (norm(cfg?.dia).startsWith('terca') || (!!cfg?.hora && (cfg.hora < '18:00' || cfg.hora >= '22:00')));
-  const FECHADO_HOJE = 'Hoje a pizzaria está fechada. Nos outros dias a gente abre das 18h às 22h, menos na terça.\n\nMe chama quando a gente abrir que eu anoto seu pedido, viu? 🧡';
-  const FECHADO = 'Agora estamos fechados. A gente abre todos os dias, menos terça, das 18h às 22h.\n\nMe chama nesse horário que eu anoto seu pedido, viu? 🧡';
+  const fechado = cfg => !!cfg?.fechadoHoje || !cfg?.horario && (norm(cfg?.dia).startsWith('terca') || (!!cfg?.hora && (cfg.hora < '17:30' || cfg.hora >= '22:00')));
+  const FECHADO_HOJE = 'Hoje a pizzaria está fechada. Nos outros dias a gente abre das 17h30 às 22h, menos na terça.\n\nMe chama quando a gente abrir que eu anoto seu pedido, viu? 🧡';
+  const FECHADO = 'Agora estamos fechados. A gente abre todos os dias, menos terça, das 17h30 às 22h.\n\nMe chama nesse horário que eu anoto seu pedido, viu? 🧡';
   const avisoFechado = cfg => cfg.fechadoHoje ? FECHADO_HOJE : FECHADO;
   const CASA = 'Residencial Raquel de Queiroz'; // bairro da pizzaria: a maioria manda só rua e número
   const emFalta = cfg => String(cfg?.falta ?? '').split(/[,;\n]/).map(norm).filter(Boolean).map(t => t.replace(/^(pao|paes|paozinho|paezinhos|paozinhos)( recheados?)?( de)?(?= |$)/, 'pao recheado'));
@@ -739,7 +739,7 @@ CHAME O ATENDENTE (campo "atendente" com o motivo) quando:
 Nesses casos, avise com gentileza que vai chamar uma pessoa. Não prometa prazo.
 
 INFORMAÇÕES DA CASA
-- Horário: ${cfg.horario || 'todos os dias, menos terça, das 18h às 22h'}${cfg.hora || cfg.dia ? `. Agora: ${[cfg.dia, cfg.hora].filter(Boolean).join(', ')}. ${cfg.fechadoHoje ? 'HOJE A PIZZARIA NÃO ABRE, em nenhum horário. ESTÁ FECHADO: avise e não anote pedido' : cfg.horario ? 'Compare com o horário: fora dele ESTÁ FECHADO, então diga o horário de funcionamento e não anote pedido' : fechado(cfg) ? 'ESTÁ FECHADO. Diga o horário de funcionamento e não anote pedido' : 'Está aberto'}` : ''}
+- Horário: ${cfg.horario || 'todos os dias, menos terça, das 17h30 às 22h'}${cfg.hora || cfg.dia ? `. Agora: ${[cfg.dia, cfg.hora].filter(Boolean).join(', ')}. ${cfg.fechadoHoje ? 'HOJE A PIZZARIA NÃO ABRE, em nenhum horário. ESTÁ FECHADO: avise e não anote pedido' : cfg.horario ? 'Compare com o horário: fora dele ESTÁ FECHADO, então diga o horário de funcionamento e não anote pedido' : fechado(cfg) ? 'ESTÁ FECHADO. Diga o horário de funcionamento e não anote pedido' : 'Está aberto'}` : ''}
 - Tempo de entrega: ${cfg.tempo || 'até 60 minutos, conforme a demanda'}
 - No Pix, o preparo só começa depois que o comprovante é conferido. O sistema manda a cobrança com o valor depois que o cliente confirma: nunca escreva chave nem código Pix.
 - Não atendemos ligações pelo WhatsApp.
@@ -812,7 +812,7 @@ Não ponha em "itens" uma pizza sem tamanho definido: pergunte primeiro.`;
     if (SO_CARDAPIO.test(t)) return r(um(['Claro! Dá uma olhada 😋', 'Tá aqui o nosso cardápio 😋', 'Aqui está o cardápio, viu?']) + '\n\n' + um(['Quando escolher, é só me mandar aqui.', 'Qualquer dúvida, me pergunta.', 'Depois me diz o que vai querer.']) + '[[CARDAPIO]]');
     if (cfg.hora && cfg.dia && !/\b(\d+ ?h|hor[aá]|abr|fech|feriado)/i.test(cfg.extra ?? '')) { // recado da casa sobre horário: a IA lê
       if (SO_ABERTO.test(t)) return r(um(['Estamos sim! Hoje vamos até as 22h.', 'Sim, estamos abertos até as 22h 😊', 'Tá aberto sim, até as 22h.']) + (vazia ? '\n\n' + um(['Vai querer o quê?', 'Pode mandar seu pedido.']) : ''));
-      if (SO_HORARIO.test(t)) return r('A gente abre todos os dias, menos terça, das 18h às 22h.' + (vazia ? '\n\nHoje estamos abertos, viu? Pode mandar seu pedido.' : ''));
+      if (SO_HORARIO.test(t)) return r('A gente abre todos os dias, menos terça, das 17h30 às 22h.' + (vazia ? '\n\nHoje estamos abertos, viu? Pode mandar seu pedido.' : ''));
     }
     const tam = t.match(PERGUNTA_REFRI)?.[1];
     if (tam && !c.pedido.itens.some(i => t.includes(norm(i.nome))) && !/\b(?:quero|manda|coloca|bota|anota)\b/.test(t)) return r(`${refrisDe(medida(tam), cfg)}\n\nVai querer ${refris(medida(tam), cfg).length > 1 ? 'qual' : 'de outro tamanho'}?`);

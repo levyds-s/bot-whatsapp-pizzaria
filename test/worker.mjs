@@ -461,6 +461,23 @@ const testes = {
     await t.meta('uma calabresa G, rua 9 120, pix'); await ate(() => avisos(), 'fechado'); assert.equal(vistas.length, 0);
     await t.meta('mas anota aí'); await ate(() => avisos() === 2, 'de novo'); assert(vistas[0].agora.includes('HOJE A PIZZARIA NÃO ABRE')); assert(!(await t.pc()).some(x => x.caminho === '/bot/pedido')); ws.close();
   }],
+  'botão "Hoje não abre": avisa e não anota, com o computador desligado; desfeito, volta a atender': [{ IA_KEY: 'i', MODO_TESTE: 'nao', CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
+    const url = 'https://bot.test/conversas/api/', cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const marca = async (fechado, h = { cookie }) => (await t.mf.dispatchFetch(url + 'hoje', { method: 'POST', body: JSON.stringify({ fechado }), headers: { origin: 'https://bot.test', ...h } })).status;
+    const vejo = async () => (await (await t.mf.dispatchFetch(url + 'lista', { headers: { cookie } })).json()).fechadoHoje;
+    assert.equal(await vejo(), false); assert.equal(await marca(true, {}), 401); assert.equal(await marca('sim'), 400); assert.equal(await vejo(), false);
+    assert.equal(await marca(true), 200); assert.equal(await vejo(), true);
+    await t.meta('uma calabresa G, rua 9 120, pix'); await ate(() => t.disse('Hoje a pizzaria está fechada'), 'fechado'); assert(!t.disse('chamar uma pessoa'));
+    assert.equal(await marca(false), 200); assert.equal(await vejo(), false);
+    const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket; ws.accept(); const vistas = [];
+    ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); vistas.push(p); ws.send(JSON.stringify({ id: p.id, texto: JSON.stringify(R()) })); });
+    await t.meta('e agora, dá para pedir uma calabresa G?'); await ate(() => vistas.length, 'IA'); assert(!vistas[0].agora.includes('HOJE A PIZZARIA NÃO ABRE')); ws.close();
+  }],
+  'botão "vai abrir" vale mais que o FECHADO_EM de hoje': [{ CONVERSAS_SENHA: 'senha-de-teste-1', FECHADO_EM: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza' }).format(new Date()) }, async t => {
+    const url = 'https://bot.test/conversas/api/', cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const vejo = async () => (await (await t.mf.dispatchFetch(url + 'lista', { headers: { cookie } })).json()).fechadoHoje;
+    assert.equal(await vejo(), true); await t.mf.dispatchFetch(url + 'hoje', { method: 'POST', body: '{"fechado":false}', headers: { cookie, origin: 'https://bot.test' } }); assert.equal(await vejo(), false);
+  }],
   'joinha na comanda vale como sim; em outra mensagem não': async t => {
     const joinha = () => t.meta({ type: 'reaction', reaction: { message_id: 'x', emoji: '👍' } });
     t.respostas.push(R({ resposta: 'Qual tamanho?', pedido: pedido({ itens: [] }) }), R());

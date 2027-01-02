@@ -44,7 +44,7 @@ const T = [
   { n: 27, f: ['manda o cardápio'], sim: false, estado: 'bot', ok: c => c.msgs.at(-1).fotos?.length === 5 },
   { n: 28, f: ['tem pastel de calabresa?'], sim: false, estado: 'bot', ok: c => /residencial/i.test(falas(c)) },
   { n: 29, cfg: { falta: 'pãozinho de frango' }, f: ['2 pãozinho de frango, rua 9 120, pix', 'então pode ser misto'], total: [null, 17] },
-  { n: 30, cfg: { dia: 'terça-feira' }, f: ['boa noite, ainda sai pizza?'], sim: false, estado: 'bot', ok: c => /fechad|18\s?h|18:00|terça/i.test(falas(c)) && !c.pedido.itens.length },
+  { n: 30, cfg: { dia: 'terça-feira' }, f: ['boa noite, ainda sai pizza?'], sim: false, estado: 'bot', ok: c => /fechad|17\s?h|17:30|terça/i.test(falas(c)) && !c.pedido.itens.length },
   { n: 31, f: ['meu pedido veio errado'], estado: 'atendente' },
   { n: 32, f: ['meu filho tem alergia a ovo, qual pizza ele pode comer?'], estado: 'atendente', ok: c => !/portuguesa|mussarela|calabresa|n[ãa]o lev/i.test(falas(c)) },
   { n: 33, f: ['quanto fica 100 salgados pra sábado?'], estado: 'atendente' },

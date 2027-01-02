@@ -2,15 +2,15 @@ import Anthropic from '@anthropic-ai/sdk';
 import './bot/cardapio.js';
 import './bot/bot.js';
 import { formato } from './formato.js';
+import { naoAbre } from './casa.js';
 
 const EXTRA = 'Mensagem que começa com [Áudio] foi falada pelo cliente e transcrita por um programa, que pode errar palavras. Entenda pelo cardápio e pelo contexto. Se ficar dúvida em sabor, quantidade, tamanho ou endereço, pergunte só isso. Nunca diga que não ouve áudio. [Áudio que não deu para entender]: peça com gentileza para escrever ou gravar de novo. [Imagem] ou [Documento]: você não vê o conteúdo; se o pedido é no Pix, trate como o comprovante.';
 
 /** Informações da casa para as regras do bot. */
-export function casa(env, cadastro, app = null, agora = new Date(), teste = env.MODO_TESTE === 'sim') { // no teste, está sempre aberto
+export function casa(env, cadastro, app = null, agora = new Date(), teste = env.MODO_TESTE === 'sim', botao = null) { // no teste, está sempre aberto
   const p = Object.fromEntries(new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Fortaleza', weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(agora).map(x => [x.type, x.value]));
-  const data = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza', year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
   return {
-    fechadoHoje: !teste && String(env.FECHADO_EM ?? '').split(',').some(d => d.trim() === data),
+    fechadoHoje: !teste && naoAbre(env, botao, agora),
     dia: teste ? app?.dia || 'sexta-feira' : p.weekday, hora: teste ? app?.hora || '20:00' : `${p.hour}:${p.minute}`,
     // O que está no app vale mais do que o painel do Cloudflare.
     cartao: String((app?.taxaCartao ?? CARDAPIO.taxaCartao ?? 100) / 100), pix: app?.pix || env.CHAVE_PIX || '', pixNome: env.PIX_NOME || '', pixCidade: env.PIX_CIDADE || '', falta: app ? app.falta : env.ACABOU || '',

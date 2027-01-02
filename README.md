@@ -47,6 +47,8 @@ O sino no alto da lista ativa as notificações naquele aparelho (Web Push, `src
 
 Também toca se o computador da loja, a IA ou o app da comanda pararem (`src/vigia.js`). O Cloudflare confere de minuto em minuto, das 17h15 às 22h, menos na terça e nos dias sem abrir. Avisa depois de uns 2 a 4 minutos parado, lembra em 5, 15, 30 e 60 minutos e conta quando voltou. A queda do servidor da IA com a ponte aberta só é vista na hora com a ponte nova no computador; com a antiga, depois de duas respostas seguidas com erro.
 
+"Hoje não abre" fecha a pizzaria só naquele dia (vira à meia-noite): o bot avisa quem escrever e não anota pedido, mesmo com o computador da loja desligado. Vale mais que `FECHADO_EM`, então também serve para abrir em um dia daquela lista. O número de teste continua sempre aberto.
+
 "Acabou hoje" marca, pelo cardápio, o que o bot não pode vender. Vale na hora e vira a tarefa `POST /bot/falta` (comanda 1.0.26), que guarda no mesmo campo "Acabou hoje" das informações da casa. Com uma comanda mais antiga, vale só para o bot, até alguém mudar o campo por lá ou o dia virar (4h).
 
 ### No Android
