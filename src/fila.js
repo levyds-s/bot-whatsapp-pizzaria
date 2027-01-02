@@ -5,6 +5,7 @@ import { lerCardapio } from './cardapio-app.js';
 import { assinar } from './seguranca.js';
 import { dataDeHoje, naoAbre } from './casa.js';
 import { criarChaves, empurrar, esperar, avisoDe, b64 } from './push.js';
+import { emServico, dataEm, problema, vigiar } from './vigia.js';
 
 const REENTREGA = 30_000, VALIDADE_CONSULTA = 120_000;
 const VALIDADE_DECISAO = 45_000; // confirmar um pedido horas depois, quando o computador liga, imprimiria fora de hora
@@ -151,6 +152,23 @@ export class Fila extends DurableObject {
     if (!saem.length) return;
     const aparelhos = [...await st.list({ prefix: 'd:' })].filter(([, a]) => a.selo === selo);
     await Promise.all(saem.map(a => this.#empurrar(a, aparelhos)));
+  }
+
+  /** De minuto em minuto (wrangler.jsonc): o computador da loja, a IA e a comanda estão atendendo? "agora" é a hora do relógio do Cloudflare. */
+  async vigiar(agora) {
+    const st = this.ctx.storage, e = (await st.get('vigia')) ?? null;
+    const fechado = this.fechadoHoje ? await this.fechadoHoje() : String(this.env.FECHADO_EM ?? '').split(',').some(d => d.trim() === dataEm(agora));
+    if (!emServico(agora) || fechado) { if (e) await st.delete('vigia'); return; }
+    const tipo = problema({ comanda: this.env.COMANDA_KEY ? await this.ligada() : null, ia: this.env.IA_KEY ? await this.env.IA.getByName('loja').saude() : null });
+    const { aviso, feito, senao } = vigiar(e, tipo, agora);
+    let chegou = true;
+    if (aviso) {
+      const selo = await this.#selo(), aparelhos = [...await st.list({ prefix: 'd:' })].filter(([, a]) => a.selo === selo);
+      chegou = (await this.#empurrar(aviso, aparelhos)).includes('ok');
+      console.log('Vigia:', aviso.titulo, chegou ? 'avisado' : aparelhos.length ? 'nenhum aparelho recebeu' : 'nenhum aparelho com os avisos ativados');
+    }
+    const fica = chegou ? feito : senao; // se não chegou a ninguém, tenta de novo no próximo minuto
+    if (fica) await st.put('vigia', fica); else if (e) await st.delete('vigia');
   }
 
   async #seq() { return (this.seq ??= (await this.ctx.storage.get('seq')) ?? 0); }

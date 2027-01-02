@@ -2,6 +2,7 @@
 // então ele não abre nenhuma porta. Parado, o objeto hiberna e não gasta o plano grátis.
 import { DurableObject } from 'cloudflare:workers';
 import { montarPergunta, lerResposta } from './instrucoes.js';
+import { PULSO } from './vigia.js';
 
 const ESPERA = 90_000; // uma pergunta pode esperar outras na fila do computador
 export const DESLIGADA = 'A IA local está desligada', DEMOROU = 'A IA local demorou demais';
@@ -18,6 +19,8 @@ export class Ia extends DurableObject {
     for (const velho of this.ctx.getWebSockets()) velho.close(4000, 'outro computador entrou');
     const { 0: fora, 1: dentro } = new WebSocketPair();
     this.ctx.acceptWebSocket(dentro);
+    dentro.serializeAttachment({ em: Date.now() });
+    await this.#falhou(false); // ligou de novo: começa do zero
     return new Response(null, { status: 101, webSocket: fora });
   }
 
@@ -27,7 +30,7 @@ export class Ia extends DurableObject {
     if (!ws) throw new Error(DESLIGADA);
     const t0 = Date.now();
     return new Promise((ok, falha) => {
-      const relogio = setTimeout(() => { this.esperando.delete(id); falha(new Error(DEMOROU)); }, Number(this.env.IA_ESPERA_MS) || ESPERA);
+      const relogio = setTimeout(() => { this.esperando.delete(id); this.ctx.waitUntil(this.#falhou(true)); falha(new Error(DEMOROU)); }, Number(this.env.IA_ESPERA_MS) || ESPERA);
       this.esperando.set(id, { ok, falha, relogio, ws, t0 });
       ws.send(JSON.stringify({ id, ...pergunta }));
     });
@@ -35,6 +38,21 @@ export class Ia extends DurableObject {
 
   /** O computador com a IA está conectado? */
   async ligada() { return this.ctx.getWebSockets().some(w => w.readyState === 1); }
+
+  /**
+   * Para o aviso no celular (vigia.js). Um computador que perde a internet ou a energia não fecha a ligação:
+   * quem conta é o último "ping" da ponte.
+   */
+  async saude() {
+    const ws = this.ctx.getWebSockets().findLast(w => w.readyState === 1), a = ws?.deserializeAttachment();
+    const visto = Math.max(Number(ws && this.ctx.getWebSocketAutoResponseTimestamp(ws)) || 0, a?.em ?? 0);
+    return { ligada: !!ws && Date.now() - visto < PULSO, parada: a?.parada === true, falhas: (await this.ctx.storage.get('falhas')) ?? 0 };
+  }
+  /** Conta as respostas seguidas com erro. */
+  async #falhou(sim) {
+    const n = (await this.ctx.storage.get('falhas')) ?? 0;
+    if (sim) await this.ctx.storage.put('falhas', n + 1); else if (n) await this.ctx.storage.delete('falhas');
+  }
 
   /** Já há pergunta esperando resposta? */
   async ocupada() { return this.esperando.size > 0; }
@@ -49,16 +67,23 @@ export class Ia extends DurableObject {
     e.falha(new Error('Pergunta cancelada'));
   }
 
-  webSocketMessage(ws, texto) {
+  async webSocketMessage(ws, texto) {
     let r;
     try { r = JSON.parse(texto); } catch { return; }
-    if (r?.aceita === 'cancelar') return ws.serializeAttachment({ cancelar: true });
+    if (r?.aceita === 'cancelar') return ws.serializeAttachment({ ...ws.deserializeAttachment(), cancelar: true });
+    if (typeof r?.parada === 'boolean') { // a ponte olha o servidor da IA a cada 30 s e conta quando muda
+      const a = ws.deserializeAttachment();
+      ws.serializeAttachment({ ...a, parada: r.parada });
+      if (a?.parada && !r.parada) await this.#falhou(false); // reabriram o servidor da IA
+      return;
+    }
     const e = this.esperando.get(r?.id);
     if (!e || e.ws !== ws) return;
     this.esperando.delete(r.id); clearTimeout(e.relogio);
     // ida e volta inteira; "no computador" (fila e modelo) vem da ponte: a diferença é a internet.
     console.log('tempo ia-local', `${Date.now() - e.t0} ms`, Number.isFinite(r.ms) ? `no computador ${r.ms} ms` : '', typeof r.texto === 'string' ? 'ok' : 'falhou');
     if (typeof r.texto === 'string') e.ok(r.texto); else e.falha(new Error('A IA local falhou: ' + String(r.erro ?? '').slice(0, 200)));
+    await this.#falhou(typeof r.texto !== 'string');
   }
   webSocketClose(ws) { this.#caiu(ws); }
   webSocketError(ws) { this.#caiu(ws); }
