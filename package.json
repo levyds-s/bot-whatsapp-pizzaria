@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test/bot.mjs && node test/push.mjs && wrangler deploy --dry-run --outdir .teste && node test/worker.mjs",
+    "test": "node test/bot.mjs && node test/push.mjs && node test/vigia.mjs && wrangler deploy --dry-run --outdir .teste && node test/worker.mjs",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

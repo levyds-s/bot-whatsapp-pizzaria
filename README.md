@@ -45,6 +45,8 @@ No rodapé da conversa, a seta com um traço recolhe o motivo da chamada e os av
 
 O sino no alto da lista ativa as notificações naquele aparelho (Web Push, `src/push.js`, sem serviço de fora). Toca quando um pedido chega para conferir e quando um cliente espera uma pessoa, e lembra depois de 5, 15, 30 e 60 minutos se ninguém responder. "Ok" e "obrigado" depois da resposta não tocam. O aviso não leva nome, telefone nem mensagem visíveis, porque aparece na tela bloqueada. No iPhone e no iPad só funciona pela Tela de Início (sistema 16.4 ou mais novo); no Android e no Windows, pelo navegador; o APK ainda não recebe. As chaves são criadas sozinhas e ficam no objeto `Fila`. Trocar `CONVERSAS_SENHA` desliga os avisos dos aparelhos antigos.
 
+Também toca se o computador da loja, a IA ou o app da comanda pararem (`src/vigia.js`). O Cloudflare confere de minuto em minuto, das 17h15 às 22h, menos na terça e nos dias sem abrir. Avisa depois de uns 2 a 4 minutos parado, lembra em 5, 15, 30 e 60 minutos e conta quando voltou. A queda do servidor da IA com a ponte aberta só é vista na hora com a ponte nova no computador; com a antiga, depois de duas respostas seguidas com erro.
+
 "Acabou hoje" marca, pelo cardápio, o que o bot não pode vender. Vale na hora e vira a tarefa `POST /bot/falta` (comanda 1.0.26), que guarda no mesmo campo "Acabou hoje" das informações da casa. Com uma comanda mais antiga, vale só para o bot, até alguém mudar o campo por lá ou o dia virar (4h).
 
 ### No Android

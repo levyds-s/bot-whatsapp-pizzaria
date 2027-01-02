@@ -49,11 +49,19 @@ const ativas = new Map(); // perguntas em andamento, para cancelar quando o clie
 let espera = 1000;
 function ligar() {
   const ws = new WebSocket(bot.replace(/^http/, 'ws') + '/ia', { headers: { authorization: 'Bearer ' + chave } });
-  let pulso, vivo = true;
+  let pulso, vivo = true, parada;
+  // O servidor da IA fechou ou travou? O bot avisa o celular do Levy.
+  const olhar = async () => {
+    const agora = !(await fetch(url + '/health', { signal: AbortSignal.timeout(10_000) }).then(r => r.ok, () => false));
+    if (agora === parada || ws.readyState !== 1) return;
+    if (agora || parada) registrar(agora ? 'O servidor da IA não responde.' : 'O servidor da IA voltou.');
+    ws.send(JSON.stringify({ parada: parada = agora }));
+  };
   ws.onopen = () => {
     espera = 1000; registrar('Ligado ao bot do WhatsApp.');
     ws.send(JSON.stringify({ aceita: 'cancelar' }));
-    pulso = setInterval(() => { if (!vivo) return ws.close(); vivo = false; ws.send('ping'); }, 30_000);
+    pulso = setInterval(() => { if (!vivo) return ws.close(); vivo = false; ws.send('ping'); olhar(); }, 30_000);
+    ws.send('ping'); olhar();
   };
   ws.onmessage = ({ data }) => {
     vivo = true;

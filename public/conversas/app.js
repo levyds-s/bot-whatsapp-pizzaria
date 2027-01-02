@@ -650,11 +650,11 @@ function desenharAvisos() {
   let viu = false; try { viu = !!localStorage.getItem('avisos'); } catch {}
   $('#chamar').hidden = !!inscricao || viu;
   const negado = temAvisos && Notification.permission === 'denied';
-  $('#avisos-texto').textContent = inscricao ? 'Ligados. Este aparelho toca quando há pedido para confirmar ou cliente esperando uma pessoa, e lembra de novo depois de 5, 15, 30 e 60 minutos. O nome e a mensagem do cliente não aparecem no aviso.'
+  $('#avisos-texto').textContent = inscricao ? 'Ligados. Este aparelho toca quando há pedido para confirmar ou cliente esperando uma pessoa, ou se o computador da loja ou a IA parar com a pizzaria aberta, e lembra de novo depois de 5, 15, 30 e 60 minutos. O nome e a mensagem do cliente não aparecem no aviso.'
     : window.Aparelho ? 'Este aplicativo ainda não recebe avisos. Abra o Conversas no Chrome deste celular, entre com a senha e ative por lá.'
     : !temAvisos ? (ios ? 'No iPhone e no iPad, os avisos só chegam pelo app da Tela de Início. No Safari, toque em Compartilhar e em "Adicionar à Tela de Início", abra por lá e ative. Precisa do sistema 16.4 ou mais novo.' : 'Este navegador não recebe avisos. Use o Chrome, o Edge ou o Firefox.')
     : negado ? 'Os avisos do Conversas estão bloqueados. Abra os Ajustes do aparelho, procure Notificações, libere o Conversas (ou o navegador) e volte aqui.'
-    : 'Este aparelho vai tocar quando houver pedido para confirmar ou cliente esperando uma pessoa. O nome e a mensagem do cliente não aparecem no aviso.';
+    : 'Este aparelho vai tocar quando houver pedido para confirmar ou cliente esperando uma pessoa, ou se o computador da loja ou a IA parar. O nome e a mensagem do cliente não aparecem no aviso.';
   $('#avisos-trocar').hidden = !inscricao && (!temAvisos || negado || !!window.Aparelho);
   $('#avisos-trocar').textContent = inscricao ? 'Desligar' : 'Ativar'; $('#avisos-trocar').classList.toggle('bom', !inscricao);
   $('#avisos-testar').hidden = !inscricao;

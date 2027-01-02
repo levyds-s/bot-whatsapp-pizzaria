@@ -41,5 +41,7 @@
     "Fila": { "type": "durable-object", "storage": "sqlite" },
     "Ia": { "type": "durable-object", "storage": "sqlite" },
     "Historico": { "type": "durable-object", "storage": "sqlite" }
-  }
+  },
+  // De minuto em minuto, das 17h às 22h de Fortaleza (aqui é UTC): avisa o celular se o computador ou a IA parar (src/vigia.js).
+  "triggers": { "crons": ["* 20-23,0 * * *"] }
 }

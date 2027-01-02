@@ -84,4 +84,5 @@ export default {
     }
     return req.method === 'POST' ? mensagens(req, env, url.origin) : new Response('', { status: 405 });
   },
+  async scheduled(ev, env) { await env.FILA.getByName('loja').vigiar(ev.scheduledTime); },
 };

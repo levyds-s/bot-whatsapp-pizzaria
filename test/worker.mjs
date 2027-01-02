@@ -692,6 +692,35 @@ const testes = {
     t.pushStatus = 410; assert.equal(await manda('testar-avisos', aparelho), 410); t.avisos.length = 0; assert.equal(await manda('testar-avisos', aparelho), 410); assert.equal(t.avisos.length, 0);
     t.pushStatus = 201; assert.equal(await manda('ligar-avisos', aparelho), 200); assert.equal(await manda('desligar-avisos', aparelho), 200); assert.equal(await manda('testar-avisos', aparelho), 410);
   }],
+  'computador ou IA parados com a pizzaria aberta: avisa o celular, e avisa quando volta': [{ CONVERSAS_SENHA: 'senha-de-teste-1', IA_KEY: 'i' }, async t => {
+    const url = 'https://bot.test/conversas/api/', cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const dele = crypto.createECDH('prime256v1'); dele.generateKeys();
+    const aparelho = { endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: dele.getPublicKey('base64url'), auth: crypto.randomBytes(16).toString('base64url') } };
+    const w = await t.mf.getWorker(), sexta = Date.parse('2027-01-01T19:00:00-03:00'); let min = 0;
+    const passa = async (n, base = sexta) => { const antes = t.avisos.length; for (let i = 0; i < n; i++) await w.scheduled({ scheduledTime: new Date(base + min++ * 60_000), cron: '* * * * *' }); return t.avisos.length - antes; };
+    const ligar = async () => { const ws = (await t.mf.dispatchFetch('https://bot.test/ia', { headers: { upgrade: 'websocket', authorization: 'Bearer i' } })).webSocket; ws.accept(); return ws; };
+    assert.equal(await passa(4), 0); // ninguém ativou os avisos ainda
+    assert.equal((await t.mf.dispatchFetch(url + 'ligar-avisos', { method: 'POST', body: JSON.stringify(aparelho), headers: { cookie, origin: 'https://bot.test' } })).status, 200);
+    assert.equal(await passa(3), 1); // ativou com tudo parado: recebe logo, uma vez só
+    const ws = await ligar(); await t.pc(); assert.equal(await passa(3), 1); // voltou
+    // A ponte conta que o servidor da IA fechou.
+    ws.send('{"parada":true}'); await espera(200); await t.pc(); assert.equal(await passa(3), 1);
+    ws.send('{"parada":false}'); await espera(200); await t.pc(); assert.equal(await passa(3), 1);
+    // Ponte antiga, que não conta: duas respostas seguidas com erro.
+    ws.addEventListener('message', ({ data }) => { const p = JSON.parse(data); if (p.mensagens) ws.send(JSON.stringify({ id: p.id, erro: 'quebrou' })); });
+    await t.meta('quero pizza'); await ate(() => t.disse('Vou chamar uma pessoa'), 'pessoa', 20000); await espera(300); t.avisos.length = 0;
+    await t.pc(); assert.equal(await passa(3), 1);
+    ws.close(); const w2 = await ligar(); await espera(200); await t.pc(); assert.equal(await passa(3), 1); w2.close(); await espera(200);
+    // Fora do horário, silêncio.
+    min = 0; assert.equal(await passa(4, Date.parse('2027-01-01T22:30:00-03:00')), 0);
+  }],
+  'computador parado em dia sem abrir: o celular não toca': [{ CONVERSAS_SENHA: 'senha-de-teste-1', IA_KEY: 'i', FECHADO_EM: '2027-01-02,' + new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza' }).format(new Date()) }, async t => {
+    const url = 'https://bot.test/conversas/api/', cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
+    const dele = crypto.createECDH('prime256v1'); dele.generateKeys(); const keys = { p256dh: dele.getPublicKey('base64url'), auth: crypto.randomBytes(16).toString('base64url') };
+    assert.equal((await t.mf.dispatchFetch(url + 'ligar-avisos', { method: 'POST', body: JSON.stringify({ endpoint: 'https://web.push.apple.com/abc', keys }), headers: { cookie, origin: 'https://bot.test' } })).status, 200);
+    const w = await t.mf.getWorker(); for (let i = 0; i < 5; i++) await w.scheduled({ scheduledTime: new Date(Date.parse('2027-01-02T19:00:00-03:00') + i * 60_000), cron: '* * * * *' });
+    assert.equal(t.avisos.length, 0);
+  }],
   'app Conversas: o que acabou hoje vale na hora e vai para a comanda': [{ CONVERSAS_SENHA: 'senha-de-teste-1' }, async t => {
     const url = 'https://bot.test/conversas/api/', cookie = (await t.mf.dispatchFetch(url + 'entrar', { method: 'POST', body: '{"senha":"senha-de-teste-1"}' })).headers.get('set-cookie').split(';')[0];
     const salva = async falta => (await t.mf.dispatchFetch(url + 'acabou', { method: 'POST', body: JSON.stringify({ falta }), headers: { cookie, origin: 'https://bot.test' } })).status;
